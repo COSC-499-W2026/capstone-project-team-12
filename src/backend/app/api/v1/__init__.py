@@ -20,11 +20,15 @@ from app.api.v1.media import media_router
 from app.api.v1.verification import verification_router
 from app.errors import error_responses
 
-# every route can fail validation and hit the global rate limit; this replaces FastAPI's default
-# 422 schema with ours
+# every route can fail validation and hit the global rate limit (this replaces FastAPI's default
+# 422 schema with ours), and its body can be over the size limit (app.api.body_limit)
 api_router = APIRouter(
     prefix="/api/v1",
-    responses=error_responses(HTTPStatus.UNPROCESSABLE_ENTITY, HTTPStatus.TOO_MANY_REQUESTS),
+    responses=error_responses(
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+        HTTPStatus.TOO_MANY_REQUESTS,
+        HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+    ),
 )
 api_router.include_router(admin_router)
 api_router.include_router(auth_router)

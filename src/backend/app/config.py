@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     # clue and feedback recordings at most 60 s
     max_media_file_mb: PositiveInt = 5
     max_audio_seconds: PositiveInt = 60
+    # proposed, not in the spec: the largest request body (MiB), so a request cannot make the
+    # server read without limit. A multipart upload to a route that takes a file (streamed to
+    # disk; fits a zip import of a whole campus), and any other body (held in memory)
+    max_upload_body_mb: PositiveInt = 500
+    max_request_body_mb: PositiveInt = 1
     # proposed, not in the spec: pixels in one photo, in millions (checked before decoding). A
     # 24-megapixel phone photo (5712 x 4284) fits; a PNG cannot be decoded at a smaller scale, so
     # a few hundred KB of flat PNG this size still takes about 100 MB while it is read
