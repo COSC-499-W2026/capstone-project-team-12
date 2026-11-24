@@ -20,6 +20,8 @@ list_games_for_export: an admin's export of an account holds every game the stud
 with its locations.
 
 clear_positions: deleting (anonymising) an account clears the GPS positions kept in its games.
+
+record_clue_play: POST /games/{id}/clue-plays counts one play of the current location's clue.
 """
 
 from datetime import UTC, datetime
@@ -28,6 +30,7 @@ from uuid import UUID
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.game.clue_plays import record_clue_play
 from app.game.export import list_games_for_export
 from app.game.history import list_history
 from app.game.sessions import (
@@ -47,6 +50,7 @@ __all__ = [
     "get_open_session_id",
     "list_games_for_export",
     "list_history",
+    "record_clue_play",
     "refuse_if_game_open",
 ]
 
