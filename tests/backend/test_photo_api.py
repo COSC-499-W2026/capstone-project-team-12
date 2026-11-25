@@ -27,7 +27,7 @@ from app.game.control import quit_game
 from app.game.shuffle import shuffle_game
 from app.models.accounts import User
 from app.models.engagement import PointsLedger
-from app.models.enums import LocationStatus, PhotoAttemptStatus, SessionState
+from app.models.enums import LocationStatus, PhotoAttemptStatus, SessionState, UserRole
 from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
 from app.services.uploads import BYTES_PER_MB
@@ -442,3 +442,18 @@ def test_a_server_error_releases_the_attempt(
     commits = transaction_calls.count("commit")
     assert send_photo(game, key=KEY).json()["attempt"] == 1  # the key can be sent again
     assert transaction_calls.count("commit") - commits == 2
+
+
+def test_an_admin_photo_is_refused_before_ocr(
+    upload: Callable[..., Response],
+    verifying_game: Callable[..., GameSession],
+    ocr_reads: Callable[..., list[int]],
+    make_user: Callable[..., User],
+    assert_error: Callable[[Response, int, ErrorCode], None],
+) -> None:
+    game = verifying_game()
+    reads = ocr_reads(("SCI 333", 0.92))
+
+    assert_error(upload(game, user=make_user(role=UserRole.ADMIN)), 403, ErrorCode.FORBIDDEN_ROLE)
+
+    assert reads == []
