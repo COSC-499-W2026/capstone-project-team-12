@@ -1,15 +1,17 @@
 """Class staff: the owner and teaching assistants of each class, and the invitations owners send
 to make staff and student accounts assistants. The owner also removes assistants and cancels
-invitations; the invited user accepts.
+invitations; the invited user lists their invitations and accepts or declines them.
 
 Classes and enrolments belong to engagement, so they are read and locked only through its
-interface. A change for one invitee locks that user, then the class, as joining and archiving
-do, so it can't interleave with another change for the same invitee or with archiving the class.
+interface. A change for one invitee locks that user first, so it can't interleave with another
+change for the same invitee. A change that adds or removes staff then locks the class, as joining
+and archiving do, so it can't interleave with archiving the class.
 
 Nothing here commits: the route commits each change, and a refused request rolls back with
 nothing written.
 """
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -17,7 +19,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.engagement.interface import is_actively_enrolled, lock_open_class
+from app.engagement.interface import get_open_class_names, is_actively_enrolled, lock_open_class
 from app.errors import AppError, ErrorCode
 from app.models.accounts import INVITATION_TTL, ClassStaff, ClassStaffInvitation, User
 from app.models.enums import ClassStaffRole, EmailKind, InvitationStatus, UserRole
@@ -169,19 +171,7 @@ def accept_invitation(user_id: UUID, invitation_id: UUID, db: Session) -> UUID:
         TA_SAME_CLASS_CONFLICT: The user is enrolled in the class as a student.
     """
     lock_user(user_id, db)
-
-    not_found = AppError(ErrorCode.NOT_FOUND, "Invitation not found")
-    # read under the user lock, so an owner's cancel that committed meanwhile is seen
-    invitation = db.scalar(
-        select(ClassStaffInvitation)
-        .where(
-            ClassStaffInvitation.id == invitation_id,
-            ClassStaffInvitation.invitee_id == user_id,
-        )
-        .execution_options(populate_existing=True)
-    )
-    if invitation is None:
-        raise not_found
+    invitation = _users_invitation(user_id, invitation_id, db)
 
     class_id = invitation.class_id
     lock_open_class(class_id, db)
@@ -190,8 +180,8 @@ def accept_invitation(user_id: UUID, invitation_id: UUID, db: Session) -> UUID:
         return class_id
 
     now = datetime.now(UTC)
-    if invitation.status != InvitationStatus.PENDING or invitation.expires_at <= now:
-        raise not_found
+    if not _is_open(invitation, now):
+        raise AppError(ErrorCode.NOT_FOUND, _NOT_FOUND)
 
     if is_actively_enrolled(user_id, class_id, db):
         raise AppError(ErrorCode.TA_SAME_CLASS_CONFLICT)
@@ -206,6 +196,98 @@ def accept_invitation(user_id: UUID, invitation_id: UUID, db: Session) -> UUID:
     )
     db.flush()
     return class_id
+
+
+def decline_invitation(user_id: UUID, invitation_id: UUID, db: Session) -> UUID:
+    """Decline the user's invitation to assist a class and return the class's id.
+
+    Declining an invitation that was already declined changes nothing. Declining doesn't
+    change the class, so an invitation to an archived class can be declined too.
+
+    Locks the user first, as accepting does, so an accept and a decline of the same invitation
+    can't both pass. The caller checks that the user is signed in and owns the transaction;
+    this function never commits.
+
+    Raises:
+        NOT_FOUND: No such invitation for this user, or it was accepted, cancelled or has
+            expired.
+    """
+    lock_user(user_id, db)
+    invitation = _users_invitation(user_id, invitation_id, db)
+
+    if invitation.status == InvitationStatus.DECLINED:
+        return invitation.class_id
+
+    now = datetime.now(UTC)
+    if not _is_open(invitation, now):
+        raise AppError(ErrorCode.NOT_FOUND, _NOT_FOUND)
+
+    invitation.status = InvitationStatus.DECLINED
+    invitation.responded_at = now
+    db.flush()
+    return invitation.class_id
+
+
+@dataclass(frozen=True)
+class PendingInvitation:
+    """An invitation to assist a class that the user can still answer."""
+
+    id: UUID
+    class_id: UUID
+    class_name: str
+    expires_at: datetime
+
+
+def list_invitations(user_id: UUID, db: Session) -> list[PendingInvitation]:
+    """Return the invitations the user can still answer, newest first.
+
+    Expired invitations and invitations to archived classes are left out, since they can no
+    longer be accepted. This operation is read-only and does not commit or flush.
+    """
+    invitations = db.scalars(
+        select(ClassStaffInvitation)
+        .where(
+            ClassStaffInvitation.invitee_id == user_id,
+            ClassStaffInvitation.status == InvitationStatus.PENDING,
+            ClassStaffInvitation.expires_at > datetime.now(UTC),
+        )
+        .order_by(ClassStaffInvitation.created_at.desc(), ClassStaffInvitation.id)
+    ).all()
+    class_names = get_open_class_names({invitation.class_id for invitation in invitations}, db)
+    return [
+        PendingInvitation(
+            invitation.id,
+            invitation.class_id,
+            class_names[invitation.class_id],
+            invitation.expires_at,
+        )
+        for invitation in invitations
+        if invitation.class_id in class_names
+    ]
+
+
+_NOT_FOUND = "Invitation not found"
+
+
+def _users_invitation(user_id: UUID, invitation_id: UUID, db: Session) -> ClassStaffInvitation:
+    """The user's invitation, read again under the user's lock so an owner's cancel that
+    committed meanwhile is seen."""
+    invitation = db.scalar(
+        select(ClassStaffInvitation)
+        .where(
+            ClassStaffInvitation.id == invitation_id,
+            ClassStaffInvitation.invitee_id == user_id,
+        )
+        .execution_options(populate_existing=True)
+    )
+    if invitation is None:
+        raise AppError(ErrorCode.NOT_FOUND, _NOT_FOUND)
+    return invitation
+
+
+def _is_open(invitation: ClassStaffInvitation, now: datetime) -> bool:
+    """Whether the invitee can still answer the invitation."""
+    return invitation.status == InvitationStatus.PENDING and invitation.expires_at > now
 
 
 def _open_invitation(class_id: UUID, invitee_id: UUID, db: Session) -> ClassStaffInvitation | None:
