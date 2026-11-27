@@ -7,15 +7,19 @@ import io
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi.testclient import TestClient
+from httpx2 import Response
 from PIL import Image
-from sqlalchemy import event
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from app.errors import AppError, ErrorCode
+from app.models.accounts import User
 from app.models.enums import (
     Difficulty,
     Language,
@@ -26,6 +30,8 @@ from app.models.enums import (
 )
 from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
+from app.verification import verify
+from app.verification.matching import TextBox
 
 MakeAttempt = Callable[..., PhotoAttempt]
 # fields for make_photo_attempt: a finished run, and a failed one
@@ -81,24 +87,31 @@ def verifying_game(
     freeze_clock: Callable[..., None],
     playable_location_ids: Callable[..., list[UUID]],
 ) -> Callable[..., GameSession]:
-    """A game with `locations` locations, at the first one, which is in Stage 2; the others are
-    pending. All are playable ja/basic locations, so moving on doesn't skip them. The last game
-    action was an hour ago; the clock is frozen at NOW. Other keywords are for the game."""
+    """A game with `locations` locations, at the first one, which is in Stage 2 (or `status`); the
+    others are pending. All are playable ja/basic locations, so moving on doesn't skip them. The
+    last game action was an hour ago; the clock is frozen at NOW. Other keywords are for the
+    game."""
 
-    def make(locations: int = 2, attempts_used: int = 0, **fields: Any) -> GameSession:
+    def make(
+        locations: int = 2,
+        attempts_used: int = 0,
+        status: LocationStatus = LocationStatus.VERIFYING,
+        **fields: Any,
+    ) -> GameSession:
         freeze_clock(NOW, *CLOCK)
         if fields.get("state") == SessionState.PAUSED:
             fields.setdefault("paused_at", AN_HOUR_AGO)
         fields.setdefault("last_activity_at", AN_HOUR_AGO)
         game = make_game_session(**fields)
         active = playable_location_ids(Language.JA, Difficulty.BASIC)
+        arrived = status == LocationStatus.VERIFYING
         make_session_location(
             game,
             1,
             location_id=active[0],
-            status=LocationStatus.VERIFYING,
+            status=status,
             started_at=NOW - timedelta(minutes=5),
-            arrived_at=NOW - timedelta(minutes=1),
+            arrived_at=NOW - timedelta(minutes=1) if arrived else None,
             attempts_used=attempts_used,
         )
         for position in range(2, locations + 1):
@@ -107,6 +120,78 @@ def verifying_game(
         return game
 
     return make
+
+
+@pytest.fixture
+def saved_game(
+    db: Session,
+    verifying_game: Callable[..., GameSession],
+    fixed_daily_challenge_targets: None,
+) -> Callable[..., GameSession]:
+    """verifying_game, committed, for a test that sends the photo over HTTP: the request uses the
+    test's session, so a refused request's rollback then only undoes the request. The daily
+    challenge targets are fixed, so point totals are exact."""
+
+    def make(*args: Any, **fields: Any) -> GameSession:
+        game = verifying_game(*args, **fields)
+        db.commit()
+        return game
+
+    return make
+
+
+def location_at(game: GameSession, position: int, db: Session) -> SessionLocation:
+    return db.scalars(
+        select(SessionLocation).where(
+            SessionLocation.session_id == game.id, SessionLocation.position == position
+        )
+    ).one()
+
+
+def attempts_of(row: SessionLocation, db: Session) -> list[PhotoAttempt]:
+    query = select(PhotoAttempt).where(PhotoAttempt.session_location_id == row.id)
+    return list(db.scalars(query.order_by(PhotoAttempt.created_at)))
+
+
+@pytest.fixture
+def ocr_reads(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[int]]:
+    """Makes every OCR read return these boxes, after calling `during` (to change the game while
+    the photo is read); returns a list that grows by one per read."""
+
+    def read_as(*boxes: tuple[str, float], during: Callable[[], object] = list) -> list[int]:
+        reads: list[int] = []
+
+        def read_text(_image: Image.Image) -> list[TextBox]:
+            reads.append(1)
+            during()
+            return [TextBox(text, confidence) for text, confidence in boxes]
+
+        monkeypatch.setattr(verify, "read_text", read_text)
+        return reads
+
+    return read_as
+
+
+@pytest.fixture
+def send_photo(
+    client: TestClient,
+    db: Session,
+    auth_headers: Callable[[User], dict[str, str]],
+    stored_media_dir: Path,
+) -> Callable[..., Response]:
+    """Sends a photo to a game as its student, with an Idempotency-Key if `key` is given."""
+
+    def send(game: GameSession, data: bytes | None = None, key: str | None = None) -> Response:
+        student = db.get(User, game.student_id)
+        assert student is not None
+        key_header = {} if key is None else {"Idempotency-Key": key}
+        return client.post(
+            f"/api/v1/games/{game.id}/verification/photo",
+            files={"photo": ("sign.jpg", jpeg() if data is None else data, "image/jpeg")},
+            headers=auth_headers(student) | key_header,
+        )
+
+    return send
 
 
 @pytest.fixture
