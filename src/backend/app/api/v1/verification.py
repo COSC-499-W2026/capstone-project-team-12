@@ -6,17 +6,18 @@ needs two transactions with OCR between them and no database lock held while it 
 each through a component's interface, and commits after each:
 
 1. `game.interface.begin_photo`: an Idempotency-Key's stored response, or a new attempt reserved
-   as `processing`. Committed.
-2. `verification.interface.read_sign`: OCR, outside any transaction.
+   as `processing` with a place in the OCR queue (503 OCR_BUSY if it is full). Committed.
+2. `game.interface.read_photo_sign`: OCR in one of the queue's reading slots, outside any
+   transaction; the place is then given back.
 3. `game.interface.finish_photo`: the result counted and its response stored. Committed.
 
-If OCR or step 3 fails, `game.interface.release_photo` releases the attempt in a new transaction,
+If step 2 or 3 fails, `game.interface.release_photo` releases the attempt in a new transaction,
 so it isn't counted and the same key can be sent again. Game owns every rule (locks, replays,
-which result counts, the summary, the feedback phrases); this module only maps the outcome to
-the response body.
+the queue place, which result counts, the summary, the feedback phrases); this module only maps
+the outcome to the response body.
 
-Still to come: the OCR queue (at most 2 reads at once, 503 OCR_BUSY when 10 wait) and fresh audio
-links in a replayed response (plan Q4; a replay returns the stored body as it is).
+Still to come: fresh audio links in a replayed response (plan Q4; a replay returns the stored
+body as it is).
 """
 
 from http import HTTPStatus
@@ -42,13 +43,13 @@ from app.game.interface import (
     Stage,
     begin_photo,
     finish_photo,
+    read_photo_sign,
     release_photo,
 )
 from app.models.accounts import User
 from app.models.enums import LocationStatus, PhotoResult
 from app.models.verification import IDEMPOTENCY_KEY_PATTERN
 from app.services.uploads import BYTES_PER_MB
-from app.verification.interface import read_sign
 
 verification_router = APIRouter(prefix="/games", tags=["verification"])
 
@@ -148,7 +149,8 @@ def upload_photo(
     (confirm arrival first). 409 ATTEMPTS_EXHAUSTED if no attempt is left. 409
     UPLOAD_IN_PROGRESS (with Retry-After) while this key, or another photo of the location, is
     still being read. 409 STATE_CHANGED if the location was shuffled while the photo was being
-    read. 503 OCR_BUSY (with Retry-After) if reading the photo took too long. 422
+    read. 503 OCR_BUSY (with Retry-After) if too many photos are being read at the moment, or if
+    reading this one (waiting included) took too long. 422
     IDEMPOTENCY_KEY_REUSED for a key already sent with another file, VALIDATION_ERROR for a
     malformed key. 413 FILE_TOO_LARGE over the size limit. 415 UNSUPPORTED_MEDIA_TYPE for a
     file that isn't a readable JPEG or PNG, or has more than 25 megapixels (by default). 404
@@ -160,7 +162,7 @@ def upload_photo(
     if isinstance(begun, PhotoReplay):
         return JSONResponse(begun.body)
     try:
-        reading = read_sign(begun.photo, begun.accepted_answers)
+        reading = read_photo_sign(begun)
         body = play(
             lambda: finish_photo(user.id, game_id, begun, reading, _response_body, db), user, db
         )

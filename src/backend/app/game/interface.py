@@ -25,13 +25,14 @@ clear_positions: deleting (anonymising) an account clears the GPS positions kept
 
 record_clue_play: POST /games/{id}/clue-plays counts one play of the current location's clue.
 
-begin_photo, finish_photo, release_photo: POST /games/{id}/verification/photo's two phases and
-the clean-up when the photo gets no result (A10; spec Stage 2). begin_photo returns a PhotoReplay
-(the stored response of a repeated Idempotency-Key) or a PhotoUpload (the reserved attempt and
-what OCR needs). finish_photo counts the OCR result and hands the route a PhotoOutcome (its
-PhotoProgress and FeedbackPhrases) to build the response body from; game stores that body for
-replays. The route commits after each call. Stage: the photo response names the next location's
-stage.
+begin_photo, read_photo_sign, finish_photo, release_photo: POST /games/{id}/verification/photo's
+two phases, the OCR between them and the clean-up when the photo gets no result (A10; spec Stage
+2). begin_photo returns a PhotoReplay (the stored response of a repeated Idempotency-Key) or a
+PhotoUpload (the reserved attempt, what OCR needs and its OCR queue place). read_photo_sign reads
+it in a reading slot, outside any transaction. finish_photo counts the OCR result and hands the
+route a PhotoOutcome (its PhotoProgress and FeedbackPhrases) to build the response body from;
+game stores that body for replays. The route commits after each phase. Stage: the photo response
+names the next location's stage.
 """
 
 from datetime import UTC, datetime
@@ -52,6 +53,7 @@ from app.game.photo import (
     PhotoUpload,
     begin_photo,
     finish_photo,
+    read_photo_sign,
     release_photo,
 )
 from app.game.sessions import (
@@ -81,6 +83,7 @@ __all__ = [
     "leave_class_and_end_games",
     "list_games_for_export",
     "list_history",
+    "read_photo_sign",
     "record_clue_play",
     "refuse_if_game_open",
     "release_photo",
