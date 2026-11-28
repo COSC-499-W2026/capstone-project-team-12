@@ -1,6 +1,7 @@
 """Teaching assistant routes. What they do is tested in test_class_staff_service.py."""
 
 from collections.abc import Callable
+from http import HTTPStatus
 
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -29,7 +30,7 @@ def test_the_invitee_lists_and_answers_invitations(
 
     listed = client.get(INVITATIONS, headers=headers)
 
-    assert listed.status_code == 200
+    assert listed.status_code == HTTPStatus.OK
     assert {(item["id"], item["class_name"]) for item in listed.json()} == {
         (str(accepted.id), "JAPN 101"),
         (str(declined.id), "JAPN 201"),
@@ -39,6 +40,6 @@ def test_the_invitee_lists_and_answers_invitations(
         client.post(f"{INVITATIONS}/{declined.id}/decline", headers=headers),
     ]
     assert [(answer.status_code, answer.json()) for answer in answers] == [
-        (200, {"class_id": str(first.id), "status": "accepted"}),
-        (200, {"class_id": str(second.id), "status": "declined"}),
+        (HTTPStatus.OK, {"class_id": str(first.id), "status": "accepted"}),
+        (HTTPStatus.OK, {"class_id": str(second.id), "status": "declined"}),
     ]

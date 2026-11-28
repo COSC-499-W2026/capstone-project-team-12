@@ -157,8 +157,9 @@ def accept_invitation(user_id: UUID, invitation_id: UUID, db: Session) -> UUID:
 
     TA_SAME_CLASS_CONFLICT is checked again here, since the user may have joined the class as
     a student after being invited; the invitation then stays open. Accepting an invitation
-    that was already accepted changes nothing, so it can't re-add an assistant the owner has
-    since removed.
+    that was already accepted changes nothing and returns the class's id, even if the class has
+    since been archived, so a retry succeeds but can't re-add an assistant the owner has since
+    removed.
 
     Locks the user, then the class, as joining a class does, so a join and an accept at the
     same moment can't both pass their check. The caller checks that the user is signed in and
@@ -174,10 +175,10 @@ def accept_invitation(user_id: UUID, invitation_id: UUID, db: Session) -> UUID:
     invitation = _users_invitation(user_id, invitation_id, db)
 
     class_id = invitation.class_id
-    lock_open_class(class_id, db)
-
     if invitation.status == InvitationStatus.ACCEPTED:
         return class_id
+
+    lock_open_class(class_id, db)
 
     now = datetime.now(UTC)
     if not _is_open(invitation, now):

@@ -326,16 +326,19 @@ def test_only_the_invitee_can_accept_an_open_invitation(
     assert staff_role(db, school_class.id, student.id) is None
 
 
-def test_an_invitation_to_an_archived_class_cannot_be_accepted(
+def test_once_the_class_is_archived_only_an_accepted_invitation_can_be_accepted_again(
     db: Session, make_user: Callable[..., User], school_class: Class, owner: User
 ) -> None:
-    student = make_user()
-    invitation = invite_assistant(school_class.id, owner.id, student.email, db)
+    assistant, student = make_user(), make_user()
+    accepted = invite_assistant(school_class.id, owner.id, assistant.email, db)
+    accept_invitation(assistant.id, accepted.id, db)
+    pending = invite_assistant(school_class.id, owner.id, student.email, db)
     school_class.archived_at = datetime.now(UTC)
     db.flush()
 
-    accept = error_code(lambda: accept_invitation(student.id, invitation.id, db))
-
+    # a retry of an acceptance that went through before the archive
+    assert accept_invitation(assistant.id, accepted.id, db) == school_class.id
+    accept = error_code(lambda: accept_invitation(student.id, pending.id, db))
     assert accept == ErrorCode.CLASS_ARCHIVED
 
 

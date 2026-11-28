@@ -692,7 +692,7 @@ def list_my_invitations(
         "here because they may have joined after being invited; the invitation stays open. An "
         "archived class gets 409 CLASS_ARCHIVED. Another user's invitation, or one that was "
         "declined, cancelled or has expired, gets 404 NOT_FOUND. Accepting again returns 200 "
-        "and changes nothing."
+        "and changes nothing, even if the class has been archived since."
     ),
     responses=error_responses(HTTPStatus.UNAUTHORIZED, HTTPStatus.NOT_FOUND, HTTPStatus.CONFLICT),
 )
@@ -702,12 +702,8 @@ def accept_my_invitation(
     db: Annotated[Session, Depends(get_db)],
 ) -> InvitationAnswerResponse:
     """Accept the invitation in one transaction."""
-    try:
-        class_id = accept_invitation(user.id, invitation_id, db)
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
+    class_id = accept_invitation(user.id, invitation_id, db)
+    db.commit()
     return InvitationAnswerResponse(class_id=class_id, status=InvitationStatus.ACCEPTED)
 
 
@@ -729,10 +725,6 @@ def decline_my_invitation(
     db: Annotated[Session, Depends(get_db)],
 ) -> InvitationAnswerResponse:
     """Decline the invitation in one transaction."""
-    try:
-        class_id = decline_invitation(user.id, invitation_id, db)
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
+    class_id = decline_invitation(user.id, invitation_id, db)
+    db.commit()
     return InvitationAnswerResponse(class_id=class_id, status=InvitationStatus.DECLINED)
