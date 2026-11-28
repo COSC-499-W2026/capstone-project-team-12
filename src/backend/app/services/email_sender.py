@@ -49,7 +49,7 @@ _CURRENT_ADDRESS_KINDS = (EmailKind.VERIFY_EMAIL, EmailKind.RESET_PASSWORD, Emai
 class _SkipError(Exception):
     """The mail must not go out: the address changed, a newer mail of the kind exists (its link
     would replace theirs), the password was reset after a reset mail was queued, or a TA
-    invitation is no longer pending."""
+    invitation is no longer pending or the row doesn't say which invitation it is."""
 
 
 class MailUnavailableError(Exception):
@@ -183,13 +183,18 @@ def _start_invitation_expiry(row: EmailOutbox, db: Session) -> None:
 
     Raise _SkipError if the invitation is no longer pending, e.g. the owner cancelled it while
     its email was queued: the email would ask the invitee to answer an invitation they can't.
+    Also raise it for a row that doesn't name its invitation (queued before rows did), since
+    the invitation can't be checked.
     """
     if row.template != EmailKind.TA_INVITATION:
         return
+    invitation_id = row.params.get("invitation_id")
+    if invitation_id is None:
+        raise _SkipError
     started = db.scalar(
         update(ClassStaffInvitation)
         .where(
-            ClassStaffInvitation.id == UUID(row.params["invitation_id"]),
+            ClassStaffInvitation.id == UUID(invitation_id),
             ClassStaffInvitation.status == InvitationStatus.PENDING,
         )
         .values(expires_at=func.now() + INVITATION_TTL)

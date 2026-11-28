@@ -7,6 +7,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from fake_mailer import FakeMailer
 from sqlalchemy import Engine, delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -25,7 +26,7 @@ from app.models.enums import (
     Language,
     UserRole,
 )
-from app.services.email_sender import OutgoingMail, send_due_emails
+from app.services.email_sender import send_due_emails
 
 
 @pytest.fixture
@@ -102,22 +103,15 @@ def test_inviting_again_while_pending_returns_the_same_invitation(
     assert len(invitation_emails(db, teacher)) == 1
 
 
-class _Mailer:
-    def __init__(self) -> None:
-        self.sent: list[OutgoingMail] = []
-
-    def send(self, mail: OutgoingMail) -> None:
-        self.sent.append(mail)
-
-
 def test_the_invitation_email_has_no_link_and_the_7_days_start_when_it_is_sent(
     db: Session, make_user: Callable[..., User], school_class: Class, owner: User
 ) -> None:
     student = make_user()
     invitation = invite_assistant(school_class.id, owner.id, student.email, db)
-    invitation.expires_at = datetime.now(UTC) + timedelta(days=1)  # as if queued 6 days ago
+    # as if queued 6 days ago
+    invitation.expires_at = datetime.now(UTC) + timedelta(days=1)
     db.flush()
-    mailer = _Mailer()
+    mailer = FakeMailer()
 
     send_due_emails(mailer, db)
 
@@ -133,13 +127,14 @@ def test_an_invitation_cancelled_before_its_email_is_sent_gets_no_email(
     student = make_user()
     invite_assistant(school_class.id, owner.id, student.email, db)
     remove_assistant(school_class.id, student.email, db)
-    mailer = _Mailer()
+    mailer = FakeMailer()
 
     send_due_emails(mailer, db)
 
     assert mailer.sent == []
     [email] = invitation_emails(db, student)
-    assert email.status == EmailStatus.FAILED  # given up, so the job won't try it again
+    # given up, so the job won't try it again
+    assert email.status == EmailStatus.FAILED
 
 
 def test_only_staff_and_student_accounts_outside_the_class_staff_can_be_invited(
@@ -297,7 +292,8 @@ def test_accepting_checks_again_that_the_invitee_is_not_a_student_of_the_class(
 ) -> None:
     student = make_user()
     invitation = invite_assistant(school_class.id, owner.id, student.email, db)
-    make_enrollment(student, school_class)  # joined the class after being invited
+    # joined the class after being invited
+    make_enrollment(student, school_class)
 
     accept = error_code(lambda: accept_invitation(student.id, invitation.id, db))
 

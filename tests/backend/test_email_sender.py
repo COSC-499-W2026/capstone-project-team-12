@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from fake_mailer import FakeMailer
 from sqlalchemy import Engine, delete, func, select, text
 from sqlalchemy.orm import Session
 
@@ -29,17 +30,6 @@ from app.services.email_sender import (
 
 NEW_PASSWORD = "NewPassword1"
 WAIT_S = 10  # every wait between threads gives up after this
-
-
-class FakeMailer:
-    def __init__(self, error: Exception | None = None) -> None:
-        self.sent: list[OutgoingMail] = []
-        self.error = error
-
-    def send(self, mail: OutgoingMail) -> None:
-        if self.error is not None:
-            raise self.error
-        self.sent.append(mail)
 
 
 def queue(db: Session, user: User, kind: EmailKind, **fields: object) -> EmailOutbox:
@@ -110,6 +100,14 @@ def test_mail_without_a_link_gets_no_token(db: Session, make_user: Callable[...,
     send_due_emails(mailer, db)
     assert mailer.sent == [OutgoingMail(row.to_email, kind, {}, None)]
     assert tokens(db, row.user_id) == 0
+
+
+def test_a_ta_invitation_that_does_not_name_its_invitation_is_not_sent(
+    db: Session, make_user: Callable[..., User]
+) -> None:
+    # as queued before the job started each invitation's 7 days
+    queue(db, make_user(), EmailKind.TA_INVITATION, params={"class_name": "JAPN 101"})
+    assert send_due_emails(FakeMailer(), db) == SendReport(failed=1)
 
 
 def test_a_failed_send_waits_and_keeps_the_older_link(
