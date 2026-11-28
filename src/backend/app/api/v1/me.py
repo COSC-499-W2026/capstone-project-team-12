@@ -1,6 +1,6 @@
 """The signed-in user's own profile."""
 
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from http import HTTPStatus
 from typing import Annotated, Self
 from uuid import UUID
@@ -23,11 +23,7 @@ from app.api.pagination import Page, PageParams, page_params
 from app.api.v1.email_links import StatusResponse
 from app.db import get_db
 from app.engagement.interface import (
-    app_calendar_date,
-    challenge_expiry,
-    ensure_daily_challenges,
-    get_and_report_streak,
-    get_language_engagement_stats,
+    get_engagement_overview,
     get_personal_statistics,
     leave_class,
     list_unlocked_achievements,
@@ -237,6 +233,8 @@ def get_profile(
 class RecentBadgeResponse(BaseModel):
     """A recently unlocked achievement."""
 
+    model_config = ConfigDict(from_attributes=True)
+
     achievement_key: str
     icon_key: str
     language: Language | None = Field(description="Null for a global badge.")
@@ -245,6 +243,8 @@ class RecentBadgeResponse(BaseModel):
 
 class DailyChallengeResponse(BaseModel):
     """One daily challenge and its current progress."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     id: UUID
     challenge_date: date
@@ -262,6 +262,8 @@ class DailyChallengeResponse(BaseModel):
 class DailyChallengesResponse(BaseModel):
     """The three challenges assigned to the signed-in user for today."""
 
+    model_config = ConfigDict(from_attributes=True)
+
     challenge_date: date
     expires_at: datetime = Field(description="Next local midnight, expressed in UTC.")
     challenges: list[DailyChallengeResponse] = Field(min_length=3, max_length=3)
@@ -269,6 +271,8 @@ class DailyChallengesResponse(BaseModel):
 
 class EngagementStatsResponse(BaseModel):
     """The signed-in user's cumulative statistics for one language."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     language: Language
     total_points: int = Field(
@@ -324,66 +328,16 @@ def get_my_engagement(
     db: Annotated[Session, Depends(get_db)],
 ) -> EngagementStatsResponse:
     """Read the signed-in user's engagement statistics."""
-    now = datetime.now(UTC)
-    daily_challenges = _daily_challenges_response(user.id, db, now)
-    stats = get_language_engagement_stats(user.id, language, db)
-    current_streak, best_streak, streak_broken = get_and_report_streak(
-        user.id, db, today=daily_challenges.challenge_date
-    )
-
-    response = EngagementStatsResponse(
-        daily_challenges=daily_challenges,
-        streak_broken=streak_broken,
-        language=stats.language,
-        total_points=stats.total_points,
-        level=stats.level,
-        points_to_next_level=stats.points_to_next_level,
-        recent_badges=[
-            RecentBadgeResponse(
-                achievement_key=badge.achievement_key,
-                icon_key=badge.icon_key,
-                language=badge.language,
-                unlocked_at=badge.unlocked_at,
-            )
-            for badge in stats.recent_badges
-        ],
-        current_streak_days=current_streak,
-        best_streak_days=best_streak,
-    )
+    overview = get_engagement_overview(user.id, language, db)
+    response = EngagementStatsResponse.model_validate(overview)
     db.commit()
     return response
 
 
-def _daily_challenges_response(
-    user_id: UUID, db: Session, now: datetime
-) -> DailyChallengesResponse:
-    today = app_calendar_date(now)
-    challenges = ensure_daily_challenges(user_id, db, now=now)
-
-    return DailyChallengesResponse(
-        challenge_date=today,
-        expires_at=challenge_expiry(today),
-        challenges=[
-            DailyChallengeResponse(
-                id=challenge.id,
-                challenge_date=challenge.challenge_date,
-                slot=challenge.slot,
-                challenge_type=DailyChallengeType(challenge.challenge_type),
-                params=challenge.params,
-                description_key=challenge.description_key,
-                reward_points=challenge.reward_points,
-                progress_current=challenge.progress_current,
-                progress_required=challenge.progress_required,
-                completed=challenge.completed_at is not None,
-                completed_at=challenge.completed_at,
-            )
-            for challenge in challenges
-        ],
-    )
-
-
 class AchievementProgressResponse(BaseModel):
     """Progress toward an achievement with a measurable threshold."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     current: int
     required: int
@@ -391,6 +345,8 @@ class AchievementProgressResponse(BaseModel):
 
 class AchievementResponse(BaseModel):
     """An achievement and the user's current unlock state."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     achievement_key: str
     category: str
@@ -436,25 +392,7 @@ def get_my_achievements(
     achievements = list_unlocked_achievements(user.id, language, db)
 
     return AchievementsResponse(
-        achievements=[
-            AchievementResponse(
-                achievement_key=item.achievement_key,
-                category=item.category,
-                icon_key=item.icon_key,
-                language=item.language,
-                unlocked=item.unlocked,
-                unlocked_at=item.unlocked_at,
-                progress=(
-                    AchievementProgressResponse(
-                        current=item.progress.current,
-                        required=item.progress.required,
-                    )
-                    if item.progress is not None
-                    else None
-                ),
-            )
-            for item in achievements
-        ]
+        achievements=[AchievementResponse.model_validate(item) for item in achievements]
     )
 
 
