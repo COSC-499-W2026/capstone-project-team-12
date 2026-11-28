@@ -236,6 +236,21 @@ def generate_access_code(
     )
 
 
+def create_class_with_code(
+    teacher: User,
+    name: str,
+    semester: str,
+    language: Language,
+    expires_at: datetime | None,
+    max_uses: int | None,
+    db: Session,
+) -> tuple[Class, AccessCode]:
+    """Create a class and its first access code in the caller's transaction."""
+    school_class = create_class(teacher, name, semester, language, db)
+    code = generate_access_code(school_class.id, teacher, expires_at, db, max_uses)
+    return school_class, code
+
+
 def update_class_settings(
     class_id: UUID,
     db: Session,

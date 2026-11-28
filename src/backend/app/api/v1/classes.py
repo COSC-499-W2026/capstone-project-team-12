@@ -27,7 +27,7 @@ from app.api.v1.email_links import EmailRequest
 from app.db import get_db
 from app.engagement.interface import (
     archive_class,
-    create_class,
+    create_class_with_code,
     deactivate_access_code,
     generate_access_code,
     get_class_clue_plays,
@@ -287,29 +287,24 @@ def create_class_access_code(
     db: Annotated[Session, Depends(get_db)],
 ) -> CreateAccessCodeResponse:
     """Generate and persist an additional classroom access code."""
-    try:
-        access_code = generate_access_code(
-            class_id=class_id,
-            creator=user,
-            expires_at=request.expires_at,
-            db=db,
-            max_uses=request.max_uses,
-        )
+    access_code = generate_access_code(
+        class_id=class_id,
+        creator=user,
+        expires_at=request.expires_at,
+        db=db,
+        max_uses=request.max_uses,
+    )
 
-        response = CreateAccessCodeResponse(
-            id=access_code.id,
-            class_id=access_code.class_id,
-            code=access_code.code,
-            expires_at=access_code.expires_at,
-            max_uses=access_code.max_uses,
-        )
+    response = CreateAccessCodeResponse(
+        id=access_code.id,
+        class_id=access_code.class_id,
+        code=access_code.code,
+        expires_at=access_code.expires_at,
+        max_uses=access_code.max_uses,
+    )
 
-        db.commit()
-        return response
-
-    except Exception:
-        db.rollback()
-        raise
+    db.commit()
+    return response
 
 
 class AnalyticsTotalsResponse(BaseModel):
@@ -626,38 +621,27 @@ def create_class_endpoint(
     db: Annotated[Session, Depends(get_db)],
 ) -> CreateClassResponse:
     """Create a classroom and its initial access code atomically."""
-    try:
-        school_class = create_class(
-            teacher=user,
-            name=request.name,
-            semester=request.semester,
-            language=request.language,
-            db=db,
-        )
+    school_class, access_code = create_class_with_code(
+        teacher=user,
+        name=request.name,
+        semester=request.semester,
+        language=request.language,
+        expires_at=request.expires_at,
+        max_uses=request.max_uses,
+        db=db,
+    )
 
-        access_code = generate_access_code(
-            class_id=school_class.id,
-            creator=user,
-            expires_at=request.expires_at,
-            db=db,
-            max_uses=request.max_uses,
-        )
+    response = CreateClassResponse(
+        class_id=school_class.id,
+        name=school_class.name,
+        semester=school_class.semester,
+        language=Language(school_class.target_language),
+        access_code=access_code.code,
+        access_code_id=access_code.id,
+    )
 
-        response = CreateClassResponse(
-            class_id=school_class.id,
-            name=school_class.name,
-            semester=school_class.semester,
-            language=Language(school_class.target_language),
-            access_code=access_code.code,
-            access_code_id=access_code.id,
-        )
-
-        db.commit()
-        return response
-
-    except Exception:
-        db.rollback()
-        raise
+    db.commit()
+    return response
 
 
 @teacher_classes_router.patch(
@@ -686,28 +670,23 @@ def update_class_endpoint(
     db: Annotated[Session, Depends(get_db)],
 ) -> UpdateClassResponse:
     """Update owner-editable classroom settings in one transaction."""
-    try:
-        school_class = update_class_settings(
-            class_id=class_id,
-            db=db,
-            name=request.name,
-            leaderboard_enabled=request.leaderboard_enabled,
-        )
+    school_class = update_class_settings(
+        class_id=class_id,
+        db=db,
+        name=request.name,
+        leaderboard_enabled=request.leaderboard_enabled,
+    )
 
-        response = UpdateClassResponse(
-            class_id=school_class.id,
-            name=school_class.name,
-            semester=school_class.semester,
-            target_language=Language(school_class.target_language),
-            leaderboard_enabled=school_class.leaderboard_enabled,
-        )
+    response = UpdateClassResponse(
+        class_id=school_class.id,
+        name=school_class.name,
+        semester=school_class.semester,
+        target_language=Language(school_class.target_language),
+        leaderboard_enabled=school_class.leaderboard_enabled,
+    )
 
-        db.commit()
-        return response
-
-    except Exception:
-        db.rollback()
-        raise
+    db.commit()
+    return response
 
 
 @teacher_access_codes_router.patch(
@@ -733,12 +712,8 @@ def deactivate_class_access_code(
     db: Annotated[Session, Depends(get_db)],
 ) -> None:
     """Deactivate an access code in the caller-owned transaction."""
-    try:
-        deactivate_access_code(code_id=code_id, db=db)
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
+    deactivate_access_code(code_id=code_id, db=db)
+    db.commit()
 
 
 @teacher_classes_router.post(
