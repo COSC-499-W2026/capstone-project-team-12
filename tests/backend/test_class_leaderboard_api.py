@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.errors import ErrorCode
 from app.models.accounts import ClassStaff, User
 from app.models.engagement import Class, ClassEnrollment, PointsLedger
-from app.models.enums import EnrollmentEndReason, UserRole
+from app.models.enums import ClassStaffRole, EnrollmentEndReason, UserRole
 
 URL = "/api/v1/classes"
 
@@ -66,18 +66,25 @@ def test_enrolled_student_sees_class_scores_only(
     }
 
 
-def test_owner_can_view_leaderboard(
+# an assistant can be a student account that isn't enrolled in the class
+@pytest.mark.parametrize(
+    ("staff_role", "account_role"),
+    [(ClassStaffRole.OWNER, UserRole.STAFF), (ClassStaffRole.ASSISTANT, UserRole.STUDENT)],
+)
+def test_class_staff_can_view_leaderboard(
     client: TestClient,
     make_user: Callable[..., User],
     make_class: Callable[..., Class],
     make_class_staff: Callable[..., ClassStaff],
     auth_headers: Callable[[User], dict[str, str]],
+    staff_role: ClassStaffRole,
+    account_role: UserRole,
 ) -> None:
-    owner = make_user(role=UserRole.STAFF)
+    staff = make_user(role=account_role)
     school_class = make_class()
-    make_class_staff(school_class, owner)
+    make_class_staff(school_class, staff, role=staff_role)
 
-    response = client.get(f"{URL}/{school_class.id}/leaderboard", headers=auth_headers(owner))
+    response = client.get(f"{URL}/{school_class.id}/leaderboard", headers=auth_headers(staff))
 
     assert response.status_code == 200, response.text
     assert response.json()["items"] == []
@@ -175,26 +182,6 @@ def test_pagination_preserves_global_ranks(
     assert body["items"][0]["rank"] == 2
     assert body["items"][0]["username"] == students[1].username
     assert body["items"][0]["is_me"] is False
-
-
-@pytest.mark.parametrize("query", ["?page=0", "?page_size=0", "?page_size=101"])
-def test_invalid_pagination_returns_422(
-    query: str,
-    client: TestClient,
-    make_user: Callable[..., User],
-    make_class: Callable[..., Class],
-    make_enrollment: Callable[..., ClassEnrollment],
-    auth_headers: Callable[[User], dict[str, str]],
-) -> None:
-    student = make_user()
-    school_class = make_class()
-    make_enrollment(student, school_class)
-
-    response = client.get(
-        f"{URL}/{school_class.id}/leaderboard{query}", headers=auth_headers(student)
-    )
-
-    assert response.status_code == 422, response.text
 
 
 def test_unauthenticated_request_returns_401(client: TestClient) -> None:

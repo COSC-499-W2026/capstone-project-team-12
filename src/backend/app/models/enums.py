@@ -95,6 +95,16 @@ class ClassStaffRole(StrEnum):
     ASSISTANT = "assistant"
 
 
+class InvitationStatus(StrEnum):
+    """Where an owner's invitation to assist a class stands."""
+
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+    CANCELLED = "cancelled"  # the owner withdrew it before it was answered
+    EXPIRED = "expired"  # not answered within INVITATION_TTL
+
+
 class EnrollmentEndReason(StrEnum):
     LEFT = "left"  # the student left; they can rejoin later with a code
     REMOVED = "removed"  # by the owner; can't rejoin with a code, but the owner can restore
@@ -151,3 +161,18 @@ class EmailStatus(StrEnum):
     PENDING = "pending"
     SENT = "sent"
     FAILED = "failed"
+
+
+class AuditAction(StrEnum):
+    """Changes an admin makes, recorded in admin_audit_log once they succeed."""
+
+    CREATE_STAFF = "create_staff"
+    DEACTIVATE = "deactivate"
+    REACTIVATE = "reactivate"
+    CHANGE_CONTENT_RIGHTS = "change_content_rights"
+    SEND_RESET_LINK = "send_reset_link"
+    TRANSFER_CLASS = "transfer_class"
+    CHANGE_EMAIL = "change_email"
+    # privacy requests
+    EXPORT_USER = "export_user"
+    DELETE_USER = "delete_user"
