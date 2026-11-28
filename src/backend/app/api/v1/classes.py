@@ -48,6 +48,7 @@ from app.models.enums import (
     DifficultySuggestion,
     Language,
     LocationStatus,
+    SkipReason,
 )
 
 leaderboard_router = APIRouter(prefix="/classes", tags=["classes"])
@@ -446,6 +447,7 @@ class ClassCluePlayResponse(BaseModel):
     location_id: UUID
     clue_plays: int
     result: LocationStatus
+    skip_reason: SkipReason | None = Field(description="Reason the location was skipped, if any.")
 
 
 class ClassCluePlayPage(Page[ClassCluePlayResponse]):

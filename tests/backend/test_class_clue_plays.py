@@ -11,7 +11,7 @@ from app.config import get_settings
 from app.models.accounts import ClassStaff, User
 from app.models.content import Location
 from app.models.engagement import Class, ClassEnrollment
-from app.models.enums import ClassStaffRole, LocationStatus, SessionState, UserRole
+from app.models.enums import ClassStaffRole, LocationStatus, SessionState, SkipReason, UserRole
 from app.models.game import GameSession, SessionLocation
 
 DATES = {"start_date": "2026-11-14", "end_date": "2026-11-14"}
@@ -83,6 +83,7 @@ def test_class_clue_plays_reports_rows_and_pages(
         "location_id": str(first_room.id),
         "clue_plays": 5,
         "result": LocationStatus.FAILED,
+        "skip_reason": None,
     }
     assert datetime.fromisoformat(newest["game_started_at"]) == second_game.started_at
     assert earlier["student_id"] == str(first_student.id)
@@ -135,3 +136,40 @@ def test_class_clue_plays_rejects_unauthorized_requests_and_invalid_filters(
     assert client.get(unknown, headers=headers, params=DATES).status_code == 404
     response = client.get(path, headers=headers, params={**DATES, "start_date": "2026-11-15"})
     assert response.status_code == 422, response.text
+
+
+def test_class_clue_plays_distinguishes_skipped_locations(
+    client: TestClient,
+    make_user: Callable[..., User],
+    make_class: Callable[..., Class],
+    make_class_staff: Callable[..., ClassStaff],
+    make_game_session: Callable[..., GameSession],
+    make_session_location: Callable[..., SessionLocation],
+    auth_headers: Callable[[User], dict[str, str]],
+) -> None:
+    classroom = make_class()
+    owner = make_user(role=UserRole.STAFF)
+    make_class_staff(classroom, owner)
+    started_at = datetime(2026, 11, 14, tzinfo=ZoneInfo(get_settings().app_timezone))
+    game = make_game_session(class_id=classroom.id, started_at=started_at)
+    make_session_location(
+        game, 1, status=LocationStatus.SKIPPED, skip_reason=SkipReason.SHUFFLED, clue_plays=4
+    )
+    make_session_location(
+        game, 1, status=LocationStatus.SKIPPED, skip_reason=SkipReason.SESSION_ENDED
+    )
+
+    response = client.get(
+        f"/api/v1/teacher/classes/{classroom.id}/clue-plays",
+        headers=auth_headers(owner),
+        params=DATES,
+    )
+
+    assert response.status_code == 200, response.text
+    assert {
+        (item["result"], item["skip_reason"], item["clue_plays"])
+        for item in response.json()["items"]
+    } == {
+        (LocationStatus.SKIPPED, SkipReason.SHUFFLED, 4),
+        (LocationStatus.SKIPPED, SkipReason.SESSION_ENDED, 0),
+    }

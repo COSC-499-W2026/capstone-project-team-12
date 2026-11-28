@@ -19,6 +19,7 @@ from app.models.enums import (
     DifficultySuggestion,
     Language,
     LocationStatus,
+    SkipReason,
 )
 from app.models.game import GameSession, SessionLocation
 
@@ -348,6 +349,7 @@ class ClassCluePlay:
     location_id: UUID
     clue_plays: int
     result: LocationStatus
+    skip_reason: SkipReason | None
 
 
 def get_class_clue_plays(
@@ -364,6 +366,7 @@ def get_class_clue_plays(
             SessionLocation.location_id,
             SessionLocation.clue_plays,
             SessionLocation.status,
+            SessionLocation.skip_reason,
         )
         .select_from(GameSession)
         .join(User, User.id == GameSession.student_id)
@@ -394,6 +397,7 @@ def get_class_clue_plays(
             location_id,
             clue_plays,
             LocationStatus(status),
+            SkipReason(skip_reason) if skip_reason is not None else None,
         )
         for (
             student_id,
@@ -403,6 +407,7 @@ def get_class_clue_plays(
             location_id,
             clue_plays,
             status,
+            skip_reason,
         ) in rows
     ], total or 0
 
