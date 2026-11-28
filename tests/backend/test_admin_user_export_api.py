@@ -8,8 +8,7 @@ from itertools import count
 from uuid import UUID, uuid4
 
 import pytest
-from conftest import audit_entries
-from fastapi.testclient import TestClient
+from conftest import audit_entries, award_points
 from httpx2 import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -23,7 +22,6 @@ from app.models.engagement import (
     Achievement,
     Class,
     ClassEnrollment,
-    PointsLedger,
     UserAchievement,
     UserLanguageStats,
 )
@@ -32,25 +30,12 @@ from app.models.enums import (
     ClassStaffRole,
     Language,
     LocationStatus,
-    PointsSourceType,
     SkipReason,
     UserRole,
 )
 from app.models.game import GameSession, SessionLocation
 
 _small_ids = count()
-
-
-@pytest.fixture
-def export(
-    client: TestClient, auth_headers: Callable[[User], dict[str, str]]
-) -> Callable[[User, UUID], Response]:
-    """GET /admin/users/{target}/export as `caller`."""
-
-    def get(caller: User, target: UUID) -> Response:
-        return client.get(f"/api/v1/admin/users/{target}/export", headers=auth_headers(caller))
-
-    return get
 
 
 def played_game(
@@ -89,16 +74,10 @@ def reward(db: Session, student: User, source_ref: str) -> None:
     first_step = db.scalars(
         select(Achievement).where(Achievement.achievement_key == "first_step")
     ).one()
+    award_points(db, student, source_ref)
     db.add_all(
         [
             UserAchievement(user_id=student.id, achievement_id=first_step.id, language=Language.JA),
-            PointsLedger(
-                user_id=student.id,
-                source_type=PointsSourceType.LOCATION,
-                source_ref=source_ref,
-                language=Language.JA,
-                points=100,
-            ),
             UserLanguageStats(user_id=student.id, language=Language.JA, total_points=100),
         ]
     )
@@ -116,6 +95,8 @@ def test_a_student_export_holds_their_data_and_no_one_elses(
     end_enrolment: Callable[..., None],
     export: Callable[[User, UUID], Response],
 ) -> None:
+    # Proposal Test Case 1 (export part): a JSON file with the profile, class enrolments and
+    # TA roles
     student = make_user(preferred_language=Language.JA, password_hash="never-exported")
     other = make_user()
     japanese = make_class(name="JAPN 101", target_language=Language.JA)
@@ -170,6 +151,7 @@ def test_a_students_games_and_engagement_are_exported_but_not_another_students(
     make_session_location: Callable[..., SessionLocation],
     export: Callable[[User, UUID], Response],
 ) -> None:
+    # Proposal Test Case 1 (export part): the sessions, points and photos (none stored yet)
     student, other = make_user(), make_user()
     game, completed = played_game(student, make_game_session, make_session_location)
     reward(db, student, str(completed.id))

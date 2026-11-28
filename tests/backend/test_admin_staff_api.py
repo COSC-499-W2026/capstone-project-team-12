@@ -183,8 +183,9 @@ LISTED = (UserRole.STAFF, UserRole.ADMIN)
 
 
 def staff_count(db: Session) -> int:
-    staff = select(func.count()).select_from(User).where(User.role.in_(LISTED))
-    return db.scalar(staff) or 0
+    """Staff and admin accounts that aren't deleted, as the list counts them."""
+    listed = User.role.in_(LISTED), ~User.email.endswith("@deleted.invalid")
+    return db.scalar(select(func.count()).select_from(User).where(*listed)) or 0
 
 
 def test_a_created_teacher_shows_in_the_staff_list(
@@ -213,6 +214,9 @@ def test_the_list_has_every_staff_and_admin_account_by_username_in_any_case(
     make_user(role=UserRole.STAFF, username=f"a_{tag}", can_manage_content=True)
     make_user(role=UserRole.STUDENT, username=f"s_{tag}")
     make_user(role=UserRole.ADMIN, username=f"d_{tag}")
+    gone = uuid4()
+    deleted = {"id": gone, "email": f"deleted-{gone.hex}@deleted.invalid", "is_active": False}
+    make_user(role=UserRole.STAFF, username=f"e_{tag}", **deleted)
 
     listed = every_listed_account(client, auth_headers(admin))
 
@@ -220,7 +224,8 @@ def test_the_list_has_every_staff_and_admin_account_by_username_in_any_case(
     assert len(listed) == staff_count(db)
     ours = [item for item in listed if item["username"].endswith(tag)]
     fields = ("username", "role", "can_manage_content", "is_active", "last_login_at")
-    # the deactivated teacher is listed, so it can be reactivated; the student is not
+    # the deactivated teacher is listed, so it can be reactivated; the student and the deleted
+    # teacher, which can't be reactivated, are not
     assert [tuple(item[field] for field in fields) for item in ours] == [
         (f"a_{tag}", "staff", True, True, None),
         (f"b_{tag}", "staff", False, True, "2026-11-20T09:30:00Z"),

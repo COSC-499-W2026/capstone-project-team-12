@@ -30,7 +30,13 @@ from app.main import create_app
 from app.models.accounts import ClassStaff, User
 from app.models.audit import AuditEvent
 from app.models.content import AudioAsset, Clue, FeedbackAudio, Location
-from app.models.engagement import ACCESS_CODE_ALPHABET, AccessCode, Class, ClassEnrollment
+from app.models.engagement import (
+    ACCESS_CODE_ALPHABET,
+    AccessCode,
+    Class,
+    ClassEnrollment,
+    PointsLedger,
+)
 from app.models.enums import (
     ClassStaffRole,
     Difficulty,
@@ -38,6 +44,7 @@ from app.models.enums import (
     FeedbackCode,
     Language,
     LocationStatus,
+    PointsSourceType,
     SessionState,
     UserRole,
 )
@@ -320,6 +327,54 @@ def audit_entries(db: Session, actor: User) -> list[AuditEvent]:
     """The admin audit log entries `actor` made, oldest first."""
     entries = select(AuditEvent).where(AuditEvent.actor_id == actor.id)
     return list(db.scalars(entries.order_by(AuditEvent.created_at)))
+
+
+@pytest.fixture
+def export(
+    client: TestClient, auth_headers: Callable[[User], dict[str, str]]
+) -> Callable[[User, UUID], Response]:
+    """GET /admin/users/{target}/export as `caller`."""
+
+    def get(caller: User, target: UUID) -> Response:
+        return client.get(f"/api/v1/admin/users/{target}/export", headers=auth_headers(caller))
+
+    return get
+
+
+@pytest.fixture
+def delete_user(
+    client: TestClient, auth_headers: Callable[[User], dict[str, str]]
+) -> Callable[[User, UUID, str], Response]:
+    """DELETE /admin/users/{target} as `caller`, typing `username` to confirm."""
+
+    def send(caller: User, target: UUID, username: str) -> Response:
+        url = f"/api/v1/admin/users/{target}"
+        # client.delete() can't send a body
+        return client.request(
+            "DELETE", url, json={"username": username}, headers=auth_headers(caller)
+        )
+
+    return send
+
+
+def award_points(
+    db: Session, user: User, source_ref: str, points: int = 100, school_class: Class | None = None
+) -> None:
+    """A location award: Practice points in Japanese, or points in `school_class` and its
+    language."""
+    language = Language.JA if school_class is None else school_class.target_language
+    class_id = None if school_class is None else school_class.id
+    _add(
+        db,
+        PointsLedger(
+            user_id=user.id,
+            source_type=PointsSourceType.LOCATION,
+            source_ref=source_ref,
+            class_id=class_id,
+            language=language,
+            points=points,
+        ),
+    )
 
 
 @pytest.fixture
