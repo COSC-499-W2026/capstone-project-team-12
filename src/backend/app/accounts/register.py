@@ -33,6 +33,8 @@ EMAIL_TAKEN_MESSAGE = "An account with this email address already exists."
 USERNAME_TAKEN_MESSAGE = "This username is already in use."
 # only deleting an account gives it a username with this prefix (e.g. deleted-user-7f3a...)
 DELETED_USERNAME_PREFIX = "deleted-"
+# and an address at this domain, which is how a deleted account is recognised
+DELETED_EMAIL_DOMAIN = "deleted.invalid"
 
 
 def register_account(request: RegisterRequest, db: Session) -> User:
@@ -138,7 +140,11 @@ def email_exists(email: str, db: Session) -> bool:
 
 
 def email_is_valid(email: str) -> bool:
-    """Checks for properly formatted email. Returns True if email passes regex test."""
+    """Checks for properly formatted email. Returns True if email passes regex test.
+
+    The domain of deleted accounts is refused in any case, so no one can take the address an
+    account gets when it is deleted and make that deletion fail.
+    """
     pattern = r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"
     match = re.fullmatch(pattern, email)
-    return bool(match)
+    return bool(match) and not email.lower().endswith(f"@{DELETED_EMAIL_DOMAIN}")

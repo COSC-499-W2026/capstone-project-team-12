@@ -83,10 +83,13 @@ def test_an_email_or_username_taken_after_the_check_is_still_409(
     ("fields", "field"),
     [
         ({"email": "not-an-email"}, "email"),
+        # the address a deleted account gets, so taking it first would make that deletion fail
+        ({"email": f"deleted-{uuid4().hex}@Deleted.Invalid"}, "email"),
         ({"username": "ab"}, "username"),
         ({"username": "x" * 31}, "username"),
         ({"username": " padded "}, "username"),
-        ({"username": "Deleted-user-1234"}, "username"),  # deleted accounts' prefix, any case
+        # deleted accounts' prefix, any case
+        ({"username": "Deleted-user-1234"}, "username"),
     ],
 )
 def test_a_badly_formed_field_is_422_with_its_detail(
