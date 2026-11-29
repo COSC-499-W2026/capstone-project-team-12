@@ -440,7 +440,8 @@ def test_a_carry_over_keeps_its_building(
 
     drawn = _ids(draw_locations(student.id, None, JA, BASIC, db))
 
-    assert drawn[:2] == eligible[1:3] and set(drawn) <= set(eligible[:6])
+    assert drawn[:2] == eligible[1:3]
+    assert set(drawn) <= set(eligible[:6])
 
 
 def test_a_carry_over_whose_building_is_too_small_now_is_dropped(
