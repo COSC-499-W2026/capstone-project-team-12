@@ -19,6 +19,7 @@ from app.content.interface import (
     eligible_location_buildings,
     eligible_location_ids,
     is_location_active,
+    location_buildings,
     location_snapshot,
 )
 from app.models.content import AudioAsset, Clue, FeedbackAudio, Location
@@ -106,6 +107,20 @@ def test_an_eligible_location_comes_with_its_room_numbers_building(
     buildings = eligible_location_buildings(*FR_2, db)
 
     assert (buildings[same], buildings[also_same], buildings[other]) == ("ZZA", "ZZA", "ZZB")
+
+
+def test_any_location_comes_with_its_building_eligible_or_not(
+    db: Session, drawable_clue: Callable[..., Clue]
+) -> None:
+    eligible = drawable_clue(room_number="ZZC 101", accepted_answers=["ZZC101"]).location_id
+    inactive = drawable_clue(
+        room_number="ZZC 102", accepted_answers=["ZZC102"], is_active=False
+    ).location_id
+    unknown = uuid4()
+
+    buildings = location_buildings([eligible, inactive, unknown], db)
+
+    assert buildings == {eligible: "ZZC", inactive: "ZZC"}
 
 
 @pytest.mark.parametrize("case", INELIGIBLE)
@@ -258,6 +273,7 @@ def test_content_lookups_never_commit_flush_roll_back_or_load_a_location(
     assert location_id in eligible_location_ids(*FR_2, db)
     assert location_id in eligible_location_buildings(*FR_2, db)
     assert is_location_active(location_id, db)
+    assert location_id in location_buildings([location_id], db)
     location_snapshot(location_id, *FR_2, db)
 
     assert transaction_calls == []

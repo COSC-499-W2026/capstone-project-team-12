@@ -2,6 +2,7 @@
 in one building (#434)."""
 
 from collections.abc import Callable, Iterable
+from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -77,12 +78,29 @@ def _ids(snapshots: list[content.LocationSnapshot]) -> list[UUID]:
     return [snapshot.location_id for snapshot in snapshots]
 
 
-def _only_eligible(monkeypatch: pytest.MonkeyPatch, *groups: Iterable[UUID]) -> None:
-    """Make only these locations eligible, each group in a building of its own."""
+def _only_eligible(
+    monkeypatch: pytest.MonkeyPatch,
+    *groups: Iterable[UUID],
+    ineligible: AbstractSet[UUID] = frozenset(),
+) -> None:
+    """Make only these locations eligible, each group in a building of its own; the ones in
+    `ineligible` keep their building but stop being eligible."""
     buildings = {
         location_id: f"B{number:02}" for number, group in enumerate(groups) for location_id in group
     }
-    monkeypatch.setattr(content, "eligible_location_buildings", lambda *_: buildings)
+    eligible = {
+        location_id: code
+        for location_id, code in buildings.items()
+        if location_id not in ineligible
+    }
+    monkeypatch.setattr(content, "eligible_location_buildings", lambda *_: eligible)
+    monkeypatch.setattr(
+        content,
+        "location_buildings",
+        lambda ids, _: {
+            location_id: buildings[location_id] for location_id in ids if location_id in buildings
+        },
+    )
 
 
 def test_five_different_eligible_locations(
@@ -458,6 +476,21 @@ def test_basic_replacements_stay_in_the_games_building(
     with pytest.raises(AppError) as raised:
         draw_replacements(student.id, JA, BASIC, eligible[:5], 4, db)
     assert raised.value.code == ErrorCode.NOT_ENOUGH_CONTENT
+
+
+def test_basic_replacements_keep_the_building_once_its_locations_stop_being_eligible(
+    db: Session,
+    make_user: Callable[..., User],
+    eligible: list[UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # none of the game's locations (eligible[:5]) can be drawn now; its building has 5 new ones
+    student = make_user()
+    _only_eligible(monkeypatch, eligible[:10], eligible[10:20], ineligible=set(eligible[:5]))
+
+    drawn = _ids(draw_replacements(student.id, JA, BASIC, eligible[:5], 5, db))
+
+    assert sorted(drawn) == eligible[5:10]
 
 
 def _only_carry_over_could_pick(monkeypatch: pytest.MonkeyPatch, eligible: list[UUID]) -> None:
