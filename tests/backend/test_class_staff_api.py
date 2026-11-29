@@ -69,14 +69,14 @@ def test_an_assistant_who_accepted_can_export_participation_until_removed(
         return client.get(url, params=dates, headers=auth_headers(student))
 
     invited = client.post(staff, json=body, headers=auth_headers(owner))
-    assert invited.status_code == 201
+    assert invited.status_code == HTTPStatus.CREATED
     client.post(f"{INVITATIONS}/{invited.json()['id']}/accept", headers=auth_headers(student))
-    assert export().status_code == 200
+    assert export().status_code == HTTPStatus.OK
 
     removed = client.request("DELETE", staff, json=body, headers=auth_headers(owner))
 
-    assert removed.status_code == 204
-    assert export().status_code == 403
+    assert removed.status_code == HTTPStatus.NO_CONTENT
+    assert export().status_code == HTTPStatus.FORBIDDEN
 
 
 @pytest.mark.parametrize("method", ["POST", "DELETE"])
@@ -100,4 +100,4 @@ def test_an_assistant_cannot_add_or_remove_staff(
         headers=auth_headers(assistant),
     )
 
-    assert_error(response, 403, ErrorCode.FORBIDDEN_ROLE)
+    assert_error(response, HTTPStatus.FORBIDDEN, ErrorCode.FORBIDDEN_ROLE)

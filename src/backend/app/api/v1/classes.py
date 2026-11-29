@@ -873,14 +873,10 @@ def invite_class_assistant(
     db: Annotated[Session, Depends(get_db)],
 ) -> InvitationResponse:
     """Invite an assistant and queue the invitation email in one transaction."""
-    try:
-        invitation = invite_assistant(class_id, user, request.email, db)
-        response = InvitationResponse.model_validate(invitation)
-        db.commit()
-        return response
-    except Exception:
-        db.rollback()
-        raise
+    invitation = invite_assistant(class_id, user.id, request.email, db)
+    response = InvitationResponse.model_validate(invitation)
+    db.commit()
+    return response
 
 
 @teacher_classes_router.delete(
@@ -909,9 +905,5 @@ def remove_class_assistant(
     db: Annotated[Session, Depends(get_db)],
 ) -> None:
     """Remove an assistant or cancel their invitation in one transaction."""
-    try:
-        remove_assistant(class_id, request.email, db)
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
+    remove_assistant(class_id, request.email, db)
+    db.commit()
