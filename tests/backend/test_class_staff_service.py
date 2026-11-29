@@ -353,7 +353,8 @@ def test_declining_answers_the_invitation_once(
     assert invitation.status == InvitationStatus.DECLINED
     assert invitation.responded_at is not None
     responded_at = invitation.responded_at
-    assert decline_invitation(student.id, invitation.id, db) == school_class.id  # no change
+    # declining again changes nothing
+    assert decline_invitation(student.id, invitation.id, db) == school_class.id
     assert invitation.responded_at == responded_at
 
 
@@ -393,7 +394,8 @@ def test_the_list_holds_only_invitations_the_user_can_still_answer(
     decline_invitation(student.id, declined.id, db)
     expired.expires_at = datetime.now(UTC) - timedelta(seconds=1)
     classes[4].archived_at = datetime.now(UTC)
-    invite_assistant(classes[0].id, owner.id, make_user().email, db)  # someone else's
+    # someone else's invitation to the same class
+    invite_assistant(classes[0].id, owner.id, make_user().email, db)
     db.flush()
 
     assert list_invitations(student.id, db) == [

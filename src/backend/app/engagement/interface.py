@@ -25,7 +25,6 @@ Engagement and enrolment functions do not commit transactions. Callers are
 responsible for committing or rolling back the entire operation.
 """
 
-from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from uuid import UUID
@@ -53,6 +52,7 @@ from app.engagement.classes import (
     create_class,
     deactivate_access_code,
     generate_access_code,
+    get_open_class_names,
     list_class_access_codes,
     list_staff_classes,
     update_class_settings,
@@ -555,15 +555,6 @@ def is_class_archived(class_id: UUID, db: Session) -> bool:
     """
     school_class = db.get(Class, class_id)
     return school_class is not None and school_class.archived_at is not None
-
-
-def get_open_class_names(class_ids: Collection[UUID], db: Session) -> dict[UUID, str]:
-    """Return the names of the given classes that exist and aren't archived, by class id, in one
-    query. Unknown and archived classes are left out."""
-    rows = db.execute(
-        select(Class.id, Class.name).where(Class.id.in_(class_ids), Class.archived_at.is_(None))
-    )
-    return {row.id: row.name for row in rows}
 
 
 def require_active_enrolment(student_id: UUID, class_id: UUID, db: Session) -> Language:
