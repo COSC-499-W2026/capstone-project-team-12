@@ -85,8 +85,12 @@ def eligible_location_buildings(
 
 def location_buildings(location_ids: Collection[UUID], db: Session) -> dict[UUID, str]:
     """The building of each of these locations, eligible or not, by location ID; unknown IDs
-    are left out."""
-    rows = db.execute(select(Location.id, _BUILDING).where(Location.id.in_(location_ids)))
+    and locations with no room number are left out."""
+    rows = db.execute(
+        select(Location.id, _BUILDING).where(
+            Location.id.in_(location_ids), Location.room_number.is_not(None)
+        )
+    )
     return {location_id: code for location_id, code in rows}
 
 
