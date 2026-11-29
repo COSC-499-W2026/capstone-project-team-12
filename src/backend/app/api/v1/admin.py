@@ -1,5 +1,5 @@
-"""Admin API: staff accounts, content rights, looking up any account to correct its email or send
-it a reset link, and exporting or deleting a user's data.
+"""Admin API: staff accounts, content rights, class transfers, looking up any account to correct
+its email or send it a reset link, and exporting or deleting a user's data.
 
 Every route needs an admin account; anyone else gets 403 FORBIDDEN_ROLE, and a deactivated
 admin 403 ACCOUNT_DISABLED. Admin accounts are only created with the command-line tool, never
@@ -27,6 +27,7 @@ from app.accounts.interface import (
     require_admin,
     send_reset_link,
     set_staff_active,
+    transfer_class,
     update_user,
 )
 from app.api.pagination import Page, PageParams, page_params
@@ -394,3 +395,51 @@ def delete_user(
     """
     anonymise_user(admin.id, user_id, fields.username, db)
     db.commit()
+
+
+class TransferClassRequest(BaseModel):
+    """The teacher who will own the class."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    new_owner_id: UUID = Field(description="An active staff (teacher) account.")
+
+
+class ClassTransfer(BaseModel):
+    """The class and its owner before and after the transfer."""
+
+    class_id: UUID
+    owner_id: UUID
+    previous_owner_id: UUID
+
+
+@admin_router.post(
+    "/classes/{class_id}/transfer",
+    operation_id="transferClass",
+    summary="Transfer a class to another teacher",
+    # NOT_AUTHENTICATED; FORBIDDEN_ROLE, ACCOUNT_DISABLED; NOT_FOUND, USER_NOT_FOUND; CLASS_ARCHIVED
+    responses=error_responses(
+        HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN, HTTPStatus.NOT_FOUND, HTTPStatus.CONFLICT
+    ),
+)
+def post_class_transfer(
+    class_id: UUID,
+    fields: TransferClassRequest,
+    admin: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> ClassTransfer:
+    """Make another teacher the owner of the class, e.g. when its teacher leaves. The previous
+    owner loses access to it. Students keep playing, and the class keeps its teaching assistants
+    and the invitations already sent. A teaching assistant of the class who becomes its owner is
+    an assistant no longer, and a pending invitation to them is cancelled.
+
+    404 NOT_FOUND for an unknown class and USER_NOT_FOUND for an unknown new owner; 403
+    FORBIDDEN_ROLE if the new owner is a student or admin account; 422 VALIDATION_ERROR if they
+    are deactivated or already own the class; 409 CLASS_ARCHIVED for an archived class. The
+    transfer is recorded in the admin audit log as transfer_class.
+    """
+    previous_owner_id = transfer_class(admin.id, class_id, fields.new_owner_id, db)
+    db.commit()
+    return ClassTransfer(
+        class_id=class_id, owner_id=fields.new_owner_id, previous_owner_id=previous_owner_id
+    )
