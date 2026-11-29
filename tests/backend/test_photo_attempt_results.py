@@ -3,8 +3,7 @@ discard; spec Stage 2: Verification, "Retries and concurrency" and "Stale OCR ru
 tests against the database; the readings are made up, never read by OCR."""
 
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime, timedelta
-from hashlib import sha256
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -13,9 +12,10 @@ import pytest
 from PIL import Image
 from sqlalchemy import event, text
 from sqlalchemy.orm import Session
+from verification_fixtures import DONE, ERROR, KEY, SHA, STARTED, MakeAttempt
 
 from app.config import get_settings
-from app.models.enums import LocationStatus, PhotoAttemptStatus, PhotoResult
+from app.models.enums import PhotoAttemptStatus, PhotoResult
 from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
 from app.verification.attempts import (
@@ -29,10 +29,6 @@ from app.verification.attempts import (
 from app.verification.images import PreparedPhoto
 from app.verification.matching import Candidate, Decision, SignReading
 
-MakeAttempt = Callable[..., PhotoAttempt]
-SHA = sha256(b"the uploaded file").hexdigest()
-KEY = "upload-1"
-STARTED = datetime(2026, 11, 26, 18, 0, tzinfo=UTC)
 MATCH = SignReading(Decision(PhotoResult.MATCH, Candidate("SCI333", 0.92)), "SCI 333", 3600)
 UNCLEAR = SignReading(Decision(PhotoResult.UNCLEAR, Candidate("SCI334", 0.7)), "SCI 334", 4100)
 NOTHING = SignReading(Decision(PhotoResult.NO_MATCH, None), "", 900)
@@ -42,18 +38,6 @@ NOTHING = SignReading(Decision(PhotoResult.NO_MATCH, None), "", 900)
 def no_autoflush(db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     """As in the app's sessions, so reading a row back with SQL shows what was flushed."""
     monkeypatch.setattr(db, "autoflush", False)
-
-
-@pytest.fixture
-def game(make_game_session: Callable[..., GameSession]) -> GameSession:
-    return make_game_session()
-
-
-@pytest.fixture
-def location(
-    game: GameSession, make_session_location: Callable[..., SessionLocation]
-) -> SessionLocation:
-    return make_session_location(game, 1, status=LocationStatus.VERIFYING)
 
 
 @pytest.fixture
@@ -105,8 +89,8 @@ def test_a_result_is_written_to_its_attempt(
 @pytest.mark.parametrize(
     ("fields", "run"),
     [
-        ({"status": PhotoAttemptStatus.ERROR}, _run),
-        ({"status": PhotoAttemptStatus.DONE, "result": PhotoResult.NO_MATCH}, _run),
+        (ERROR, _run),
+        (DONE, _run),
         ({}, lambda attempt: PendingAttempt(attempt.id, uuid4(), attempt.attempt_no)),
     ],
     ids=["released", "already-written", "another-run"],
