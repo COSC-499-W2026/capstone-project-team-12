@@ -35,6 +35,9 @@ USERNAME_TAKEN_MESSAGE = "This username is already in use."
 DELETED_USERNAME_PREFIX = "deleted-"
 # and an address at this domain, which is how a deleted account is recognised
 DELETED_EMAIL_DOMAIN = "deleted.invalid"
+INVALID_EMAIL_MESSAGE = "Not a valid email address."
+# SMTP can't deliver to a longer address (RFC 5321)
+MAX_EMAIL_LENGTH = 254
 
 
 def register_account(request: RegisterRequest, db: Session) -> User:
@@ -72,7 +75,7 @@ def insert_user(
     details = [
         {"in": "body", "field": field, "message": message}
         for field, valid, message in (
-            ("email", email_is_valid(email), "Not a valid email address."),
+            ("email", email_is_valid(email), INVALID_EMAIL_MESSAGE),
             (
                 "username",
                 username_is_valid(username),
@@ -163,11 +166,16 @@ def email_exists(email: str, db: Session) -> bool:
 
 
 def email_is_valid(email: str) -> bool:
-    """Checks for properly formatted email. Returns True if email passes regex test.
+    """Checks for properly formatted email of at most 254 characters. Returns True if email passes
+    regex test.
 
     The domain of deleted accounts is refused in any case, so no one can take the address an
     account gets when it is deleted and make that deletion fail.
     """
     pattern = r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"
     match = re.fullmatch(pattern, email)
-    return bool(match) and not email.lower().endswith(f"@{DELETED_EMAIL_DOMAIN}")
+    return (
+        len(email) <= MAX_EMAIL_LENGTH
+        and bool(match)
+        and not email.lower().endswith(f"@{DELETED_EMAIL_DOMAIN}")
+    )
