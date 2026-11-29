@@ -191,4 +191,6 @@ def test_content_rights(
 def test_admin_only(
     post: Callable[..., Response], make_user: Callable[..., User], role: UserRole, status: int
 ) -> None:
+    # Proposal Test Case 2 (non-admin part): the admin router puts this dependency on every
+    # admin route, deleting an account included
     assert post("/admin", make_user(role=role)).status_code == status

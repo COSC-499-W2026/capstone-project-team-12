@@ -3,8 +3,9 @@ deactivating and reactivating.
 
 To create one, the admin gives the address, the username and whether the teacher has content
 rights; the teacher then chooses a password from the emailed set-password link (valid 3 days),
-so the account has no password until then. The list holds both staff and admin accounts. Only
-staff accounts can be deactivated or reactivated; admin and student accounts are refused.
+so the account has no password until then. The list holds staff and admin accounts, but not
+deleted ones. Only staff accounts can be deactivated or reactivated; admin and student accounts
+are refused.
 
 Nothing here commits: the route commits each change and its audit entry together, and a
 refused request rolls back with nothing written. Reading the list writes nothing.
@@ -16,7 +17,7 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
 
-from app.accounts.register import insert_user
+from app.accounts.register import DELETED_EMAIL_DOMAIN, insert_user
 from app.accounts.tokens import revoke_refresh_tokens
 from app.errors import AppError, ErrorCode
 from app.models.accounts import User
@@ -32,9 +33,9 @@ ONLY_STAFF_MESSAGE = "Only staff accounts can be deactivated or reactivated."
 
 def deleted_email(user_id: UUID) -> str:
     """The address a deleted (anonymised) account gets. Nothing can be sent to the reserved
-    .invalid domain, and no one can register an address made from an id or confirm a change to
-    it, so only a deletion gives an account this address."""
-    return f"deleted-{user_id.hex}@deleted.invalid"
+    .invalid domain, and email_is_valid refuses this domain wherever an address is entered, so
+    only a deletion gives an account this address."""
+    return f"deleted-{user_id.hex}@{DELETED_EMAIL_DOMAIN}"
 
 
 def is_deleted(user: User) -> bool:
@@ -81,13 +82,17 @@ def list_staff_accounts(
     offset: int, limit: int, db: Session, *, email: str | None = None
 ) -> StaffPage:
     """Up to `limit` staff and admin accounts after the first `offset`, deactivated ones too,
-    so they can be reactivated. Students are never listed.
+    so they can be reactivated. Students and deleted accounts are never listed.
 
     `email` keeps only the addresses that contain it, in any case; `%` and `_` in it match
     themselves. Ordered by username in any case (the order of uq_users_username_lower), then
     by id, so pages don't overlap. An offset past the end gives no items.
     """
-    matching: list[ColumnElement[bool]] = [User.role.in_(LISTED_ROLES)]
+    matching: list[ColumnElement[bool]] = [
+        User.role.in_(LISTED_ROLES),
+        # only a deletion gives an account this domain (deleted_email)
+        ~User.email.endswith(f"@{DELETED_EMAIL_DOMAIN}", autoescape=True),
+    ]
     if email is not None:
         # addresses are stored lowercase
         matching.append(User.email.contains(email.strip().lower(), autoescape=True))
@@ -123,7 +128,8 @@ def set_staff_active(admin_id: UUID, user_id: UUID, active: bool, db: Session) -
     user = lock_user(user_id, db)
     if user is None:
         raise AppError(ErrorCode.USER_NOT_FOUND, USER_NOT_FOUND_MESSAGE)
-    if is_deleted(user):  # reactivating it would undo part of the deletion
+    # reactivating a deleted account would undo part of the deletion
+    if is_deleted(user):
         raise AppError(ErrorCode.USER_NOT_FOUND, DELETED_MESSAGE)
     if user.role != UserRole.STAFF:
         # admin accounts are managed with the command-line tool; students are not staff

@@ -31,6 +31,10 @@ class RegisterResponse(BaseModel):
 
 EMAIL_TAKEN_MESSAGE = "An account with this email address already exists."
 USERNAME_TAKEN_MESSAGE = "This username is already in use."
+# only deleting an account gives it a username with this prefix (e.g. deleted-user-7f3a...)
+DELETED_USERNAME_PREFIX = "deleted-"
+# and an address at this domain, which is how a deleted account is recognised
+DELETED_EMAIL_DOMAIN = "deleted.invalid"
 
 
 def register_account(request: RegisterRequest, db: Session) -> User:
@@ -72,7 +76,8 @@ def insert_user(
             (
                 "username",
                 username_is_valid(username),
-                "Must be 3 to 30 characters with no space at either end.",
+                "Must be 3 to 30 characters with no space at either end, and not start with"
+                f" {DELETED_USERNAME_PREFIX!r}.",
             ),
         )
         if not valid
@@ -115,11 +120,13 @@ def username_exists(username: str, db: Session) -> bool:
 
 
 def username_is_valid(username: str) -> bool:
+    """The prefix of deleted accounts is refused in any case, so no one can look like one."""
     return (
         len(username) >= 3
         and len(username) <= 30
         and not username.endswith(" ")
         and not username.startswith(" ")
+        and not username.lower().startswith(DELETED_USERNAME_PREFIX)
     )
 
 
@@ -133,7 +140,11 @@ def email_exists(email: str, db: Session) -> bool:
 
 
 def email_is_valid(email: str) -> bool:
-    """Checks for properly formatted email. Returns True if email passes regex test."""
+    """Checks for properly formatted email. Returns True if email passes regex test.
+
+    The domain of deleted accounts is refused in any case, so no one can take the address an
+    account gets when it is deleted and make that deletion fail.
+    """
     pattern = r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"
     match = re.fullmatch(pattern, email)
-    return bool(match)
+    return bool(match) and not email.lower().endswith(f"@{DELETED_EMAIL_DOMAIN}")

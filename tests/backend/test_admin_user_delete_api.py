@@ -6,6 +6,7 @@ audit log."""
 import hashlib
 from collections.abc import Callable
 from datetime import UTC, datetime
+from http import HTTPStatus
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -47,22 +48,6 @@ PLAYED = {
 }
 
 
-@pytest.fixture
-def delete_user(
-    client: TestClient, auth_headers: Callable[[User], dict[str, str]]
-) -> Callable[[User, UUID, str], Response]:
-    """DELETE /admin/users/{target} as `caller`, typing `username`."""
-
-    def send(caller: User, target: UUID, username: str) -> Response:
-        url = f"/api/v1/admin/users/{target}"
-        # client.delete() can't send a body
-        return client.request(
-            "DELETE", url, json={"username": username}, headers=auth_headers(caller)
-        )
-
-    return send
-
-
 def count(db: Session, model: type[EmailToken] | type[EmailOutbox], user: User) -> int:
     return db.scalar(select(func.count()).select_from(model).where(model.user_id == user.id)) or 0
 
@@ -77,6 +62,8 @@ def test_a_student_is_anonymised_and_keeps_their_results(
     delete_user: Callable[..., Response],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # Proposal Test Case 1 (deletion part): the email and username are replaced, the photos
+    # deleted and the pending TA invitation cancelled
     now = datetime.now(UTC)
     student = make_user(
         password_hash="hash",
@@ -114,7 +101,7 @@ def test_a_student_is_anonymised_and_keeps_their_results(
 
     response = delete_user(admin, student.id, student.username)
 
-    assert (response.status_code, response.content) == (204, b""), response.text
+    assert (response.status_code, response.content) == (HTTPStatus.NO_CONTENT, b""), response.text
     db.refresh(student)
     assert (student.email, student.username) == (
         f"deleted-{student.id.hex}@deleted.invalid",
@@ -147,7 +134,7 @@ def test_a_student_is_anonymised_and_keeps_their_results(
     )
 
 
-def test_an_owner_of_an_active_class_is_refused_until_it_is_archived(
+def test_an_owner_of_an_active_class_is_refused_until_it_is_transferred_or_archived(
     db: Session,
     admin: User,
     make_user: Callable[..., User],
@@ -156,35 +143,44 @@ def test_an_owner_of_an_active_class_is_refused_until_it_is_archived(
     delete_user: Callable[..., Response],
     assert_error: Callable[[Response, int, ErrorCode], None],
 ) -> None:
-    teacher = make_user(role=UserRole.STAFF)
-    owned, archived, assisted = (
-        make_class(),
-        make_class(archived_at=datetime.now(UTC)),
-        make_class(),
-    )
+    # Proposal Test Case 2 (owner part)
+    teacher, new_owner = make_user(role=UserRole.STAFF), make_user(role=UserRole.STAFF)
+    transferred, owned = make_class(), make_class()
+    archived, assisted = make_class(archived_at=datetime.now(UTC)), make_class()
+    owner_row = make_class_staff(transferred, teacher)
     make_class_staff(owned, teacher)
     make_class_staff(archived, teacher)
-    make_class_staff(assisted, teacher, role=ClassStaffRole.ASSISTANT)  # assisting doesn't block
+    # assisting doesn't block
+    make_class_staff(assisted, teacher, role=ClassStaffRole.ASSISTANT)
 
     response = delete_user(admin, teacher.id, teacher.username)
 
-    assert_error(response, 409, ErrorCode.OWNS_ACTIVE_CLASS)
-    assert response.json()["error"]["details"] == [{"class_id": str(owned.id)}]
+    assert_error(response, HTTPStatus.CONFLICT, ErrorCode.OWNS_ACTIVE_CLASS)
+    listed = {item["class_id"] for item in response.json()["error"]["details"]}
+    assert listed == {str(transferred.id), str(owned.id)}
+    # there is no transfer route yet, so the owner row moves to another teacher
+    owner_row.user_id = new_owner.id
+    db.flush()
+    refused = delete_user(admin, teacher.id, teacher.username)
+    assert_error(refused, HTTPStatus.CONFLICT, ErrorCode.OWNS_ACTIVE_CLASS)
+    assert refused.json()["error"]["details"] == [{"class_id": str(owned.id)}]
     db.refresh(teacher)
     assert teacher.is_active is True
     owned.archived_at = datetime.now(UTC)
     db.flush()
-    assert delete_user(admin, teacher.id, teacher.username).status_code == 204
-    [entry] = audit_entries(db, admin)  # only the deletion that went through
+    assert delete_user(admin, teacher.id, teacher.username).status_code == HTTPStatus.NO_CONTENT
+    # only the deletion that went through
+    [entry] = audit_entries(db, admin)
     assert entry.details == {"role": "staff"}
 
 
 @pytest.mark.parametrize(
     ("case", "status", "code"),
     [
-        ("unknown-id", 404, ErrorCode.USER_NOT_FOUND),
-        ("admin", 403, ErrorCode.FORBIDDEN_ROLE),
-        ("mistyped", 422, ErrorCode.USERNAME_MISMATCH),
+        ("unknown-id", HTTPStatus.NOT_FOUND, ErrorCode.USER_NOT_FOUND),
+        ("admin", HTTPStatus.FORBIDDEN, ErrorCode.FORBIDDEN_ROLE),
+        # Proposal Test Case 2 (username part)
+        ("mistyped", HTTPStatus.UNPROCESSABLE_ENTITY, ErrorCode.USERNAME_MISMATCH),
     ],
 )
 def test_a_refused_deletion_changes_nothing_and_records_nothing(
@@ -194,7 +190,7 @@ def test_a_refused_deletion_changes_nothing_and_records_nothing(
     delete_user: Callable[..., Response],
     assert_error: Callable[[Response, int, ErrorCode], None],
     case: str,
-    status: int,
+    status: HTTPStatus,
     code: ErrorCode,
 ) -> None:
     target = make_user(role=UserRole.ADMIN if case == "admin" else UserRole.STUDENT)
@@ -219,18 +215,19 @@ def test_a_deleted_account_cannot_be_deleted_again_or_reactivated(
     assert_error: Callable[[Response, int, ErrorCode], None],
 ) -> None:
     teacher = make_user(role=UserRole.STAFF)
-    assert delete_user(admin, teacher.id, teacher.username).status_code == 204
+    assert delete_user(admin, teacher.id, teacher.username).status_code == HTTPStatus.NO_CONTENT
     db.refresh(teacher)
 
     again = delete_user(admin, teacher.id, teacher.username)
     url = f"/api/v1/admin/users/{teacher.id}/reactivate"
     reactivate = client.post(url, headers=auth_headers(admin))
 
-    assert_error(again, 404, ErrorCode.USER_NOT_FOUND)
-    assert_error(reactivate, 404, ErrorCode.USER_NOT_FOUND)
+    assert_error(again, HTTPStatus.NOT_FOUND, ErrorCode.USER_NOT_FOUND)
+    assert_error(reactivate, HTTPStatus.NOT_FOUND, ErrorCode.USER_NOT_FOUND)
     db.refresh(teacher)
     assert teacher.is_active is False
-    assert len(audit_entries(db, admin)) == 1  # the first deletion only
+    # the first deletion only
+    assert len(audit_entries(db, admin)) == 1
 
 
 @pytest.mark.parametrize("delete_first", [True, False], ids=["delete-first", "create-first"])
@@ -276,6 +273,7 @@ def test_anonymise_user_does_not_commit(
 ) -> None:
     target = make_user()
 
-    anonymise_user(admin.id, target.id, target.username, db)  # the photo deletion is a no-op
+    # the photo deletion is a no-op, so it isn't replaced
+    anonymise_user(admin.id, target.id, target.username, db)
 
     assert "commit" not in transaction_calls
