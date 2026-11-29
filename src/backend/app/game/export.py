@@ -62,6 +62,7 @@ class ExportedGame:
     started_at: datetime
     paused_at: datetime | None
     completed_at: datetime | None
+    ended_at: datetime | None
     last_activity_at: datetime
     resume_count: int
     shuffles_used: int
@@ -107,6 +108,7 @@ def _game(game: GameSession, locations: tuple[ExportedGameLocation, ...]) -> Exp
         started_at=game.started_at,
         paused_at=game.paused_at,
         completed_at=game.completed_at,
+        ended_at=game.ended_at,
         last_activity_at=game.last_activity_at,
         resume_count=game.resume_count,
         shuffles_used=game.shuffles_used,

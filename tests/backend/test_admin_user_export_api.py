@@ -163,7 +163,12 @@ def test_a_students_games_and_engagement_are_exported_but_not_another_students(
     assert response.status_code == HTTPStatus.OK, response.text
     body = response.json()
     [session] = body["sessions"]
-    assert (session["id"], session["class_id"], session["total_score"]) == (str(game.id), None, 100)
+    assert (
+        session["id"],
+        session["class_id"],
+        session["total_score"],
+        session["ended_at"],
+    ) == (str(game.id), None, 100, None)
     locations = session["locations"]
     assert [(row["position"], row["status"], row["skip_reason"]) for row in locations] == [
         (1, "skipped", "shuffled"),

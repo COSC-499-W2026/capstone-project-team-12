@@ -124,6 +124,7 @@ class ExportedSession(_FromRow):
     started_at: datetime
     paused_at: datetime | None
     completed_at: datetime | None
+    ended_at: datetime | None
     last_activity_at: datetime
     resume_count: int
     shuffles_used: int
