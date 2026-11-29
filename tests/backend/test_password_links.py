@@ -1,4 +1,4 @@
-"""Reset-password through the API."""
+"""Reset-password and set-password links through the API."""
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -7,6 +7,7 @@ from http import HTTPStatus
 import pytest
 from bcrypt import checkpw
 from fastapi.testclient import TestClient
+from httpx2 import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,11 +16,21 @@ from app.accounts.tokens import create_refresh_token
 from app.errors import AppError
 from app.models.accounts import RefreshToken, User
 from app.models.email import EmailToken
-from app.models.enums import EmailKind, EmailStatus
+from app.models.enums import EmailKind, EmailStatus, UserRole
 from app.services.email import EmailService
 
 URL = "/api/v1/auth/reset-password"
+SET_URL = "/api/v1/auth/set-password"
 NEW = "NewPassword1"
+# both links store a password the same way, so these checks run for each
+LINKS = [
+    pytest.param(URL, EmailKind.RESET_PASSWORD, id="reset"),
+    pytest.param(SET_URL, EmailKind.SET_PASSWORD, id="set"),
+]
+OTHER_LINK = {
+    EmailKind.RESET_PASSWORD: EmailKind.SET_PASSWORD,
+    EmailKind.SET_PASSWORD: EmailKind.RESET_PASSWORD,
+}
 
 
 def revoked(db: Session, user: User) -> list[bool]:
@@ -84,27 +95,36 @@ def test_a_reset_signs_out_every_device(
 
 # too short, over bcrypt's 70 bytes, over the request's 200 characters
 @pytest.mark.parametrize("bad", ["short", "Aa1" + "x" * 68, "Aa1" + "x" * 200])
+@pytest.mark.parametrize(("url", "kind"), LINKS)
 def test_a_rejected_password_doesnt_use_the_link_up(
-    client: TestClient, db: Session, make_user: Callable[..., User], bad: str
+    client: TestClient,
+    db: Session,
+    make_user: Callable[..., User],
+    url: str,
+    kind: EmailKind,
+    bad: str,
 ) -> None:
     user = make_user(email_verified_at=datetime.now(UTC))
     create_refresh_token(user.id, db)
-    token = EmailService.create_token(user, EmailKind.RESET_PASSWORD, db)
-    weak = client.post(URL, json={"token": token, "new_password": bad})
+    token = EmailService.create_token(user, kind, db)
+    weak = client.post(url, json={"token": token, "new_password": bad})
     assert (weak.status_code, weak.json()["error"]["code"]) == (
         HTTPStatus.UNPROCESSABLE_ENTITY,
         "VALIDATION_ERROR",
     )
     assert revoked(db, user) == [False]  # still signed in
-    assert client.post(URL, json={"token": token, "new_password": NEW}).status_code == HTTPStatus.OK
+    assert client.post(url, json={"token": token, "new_password": NEW}).status_code == HTTPStatus.OK
 
 
 @pytest.mark.parametrize("case", ["missing", "wrong_kind", "expired", "used"])
+@pytest.mark.parametrize(("url", "kind"), LINKS)
 def test_a_dead_link_is_refused_before_the_password_is_hashed(
     client: TestClient,
     db: Session,
     make_user: Callable[..., User],
     monkeypatch: pytest.MonkeyPatch,
+    url: str,
+    kind: EmailKind,
     case: str,
 ) -> None:
     def no_hash(_password: str) -> str:
@@ -113,8 +133,8 @@ def test_a_dead_link_is_refused_before_the_password_is_hashed(
     monkeypatch.setattr("app.accounts.email_links.hash_password", no_hash)
     user = make_user(email_verified_at=datetime.now(UTC))
     create_refresh_token(user.id, db)
-    kind = EmailKind.VERIFY_EMAIL if case == "wrong_kind" else EmailKind.RESET_PASSWORD
-    token = EmailService.create_token(user, kind, db)
+    # e.g. a reset link sent to set-password
+    token = EmailService.create_token(user, OTHER_LINK[kind] if case == "wrong_kind" else kind, db)
     link = db.scalars(select(EmailToken).where(EmailToken.user_id == user.id)).one()
     if case == "expired":
         link.expires_at = datetime.now(UTC) - timedelta(minutes=1)
@@ -122,7 +142,7 @@ def test_a_dead_link_is_refused_before_the_password_is_hashed(
         link.used_at = datetime.now(UTC)
     db.flush()
     sent = "no-such-token" if case == "missing" else token
-    response = client.post(URL, json={"token": sent, "new_password": NEW})
+    response = client.post(url, json={"token": sent, "new_password": NEW})
     assert response.status_code == HTTPStatus.BAD_REQUEST
     assert response.json()["error"]["code"] == "INVALID_TOKEN"
     assert revoked(db, user) == [False]  # still signed in
@@ -149,3 +169,42 @@ def test_a_link_that_cant_reset_is_invalid_and_stays_unused(
     db.refresh(link)
     assert (user.password_hash, link.used_at) == (None, None)
     assert revoked(db, user) == [False]
+
+
+def test_a_set_password_link_sets_the_first_password_once(
+    client: TestClient,
+    db: Session,
+    make_user: Callable[..., User],
+    login: Callable[[str, str], Response],
+) -> None:
+    teacher = make_user(role=UserRole.STAFF)  # as the admin API makes it: no password, unverified
+    token = EmailService.create_token(teacher, EmailKind.SET_PASSWORD, db)
+
+    response = client.post(SET_URL, json={"token": token, "new_password": NEW})
+
+    assert (response.status_code, response.json()) == (HTTPStatus.OK, {"status": "ok"})
+    db.refresh(teacher)
+    assert teacher.email_verified_at is not None
+    assert login(teacher.email, NEW).status_code == HTTPStatus.OK
+    again = client.post(SET_URL, json={"token": token, "new_password": "Another1pass"})
+    assert again.status_code == HTTPStatus.BAD_REQUEST
+    assert again.json()["error"]["code"] == "INVALID_TOKEN"
+
+
+@pytest.mark.parametrize("case", ["inactive", "has_password"])
+def test_a_set_password_link_the_account_cant_use_is_invalid_and_stays_unused(
+    client: TestClient, db: Session, make_user: Callable[..., User], case: str
+) -> None:
+    # has_password: a set-password email still queued when the teacher chose a password
+    old = hash_password("OldPassword1") if case == "has_password" else None
+    teacher = make_user(role=UserRole.STAFF, is_active=case != "inactive", password_hash=old)
+    token = EmailService.create_token(teacher, EmailKind.SET_PASSWORD, db)
+    link = db.scalars(select(EmailToken).where(EmailToken.user_id == teacher.id)).one()
+
+    response = client.post(SET_URL, json={"token": token, "new_password": NEW})
+
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert response.json()["error"]["code"] == "INVALID_TOKEN"
+    db.refresh(teacher)
+    db.refresh(link)
+    assert (teacher.password_hash, teacher.email_verified_at, link.used_at) == (old, None, None)
