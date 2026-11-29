@@ -3,6 +3,7 @@
 Other components reach these through app.content.interface, which documents the contract.
 """
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -36,6 +37,11 @@ class LocationSnapshot:
     accepted_answers: tuple[str, ...] = field(repr=False)  # normalised, e.g. ("SCI333",)
     gps_points: tuple[GpsPoint, ...] = field(repr=False)  # one per entrance, at least one
     radius_meters: int
+
+
+# a location's building is the code of its room number ("COM" for "COM 316"); room numbers
+# follow ROOM_NUMBER_PATTERN in app.models.content
+_BUILDING = func.split_part(Location.room_number, " ", 1)
 
 
 class LocationNotEligibleError(Exception):
@@ -73,9 +79,14 @@ def eligible_location_buildings(
     """The building of each location eligible_location_ids returns, by location ID."""
     if not get_audio_service().has_all_feedback_phrases(language, db):
         return {}
-    # "COM" for "COM 316": room numbers follow ROOM_NUMBER_PATTERN in app.models.content
-    building = func.split_part(Location.room_number, " ", 1)
-    rows = db.execute(_drawable(language, difficulty, Location.id, building))
+    rows = db.execute(_drawable(language, difficulty, Location.id, _BUILDING))
+    return {location_id: code for location_id, code in rows}
+
+
+def location_buildings(location_ids: Collection[UUID], db: Session) -> dict[UUID, str]:
+    """The building of each of these locations, eligible or not, by location ID; unknown IDs
+    are left out."""
+    rows = db.execute(select(Location.id, _BUILDING).where(Location.id.in_(location_ids)))
     return {location_id: code for location_id, code in rows}
 
 

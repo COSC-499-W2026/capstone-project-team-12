@@ -79,12 +79,14 @@ def draw_replacements(
     `exclude` is every location already in the game, including rows an earlier shuffle
     replaced, so a shuffle never brings one back. Uncompleted locations come first, as in a new
     game; there is no carry-over. A Basic game's replacements come from its building, the one
-    most of its still-eligible locations are in. Raises 409 NOT_ENOUGH_CONTENT. Only reads.
+    most of its locations are in, even ones no longer eligible. Raises 409 NOT_ENOUGH_CONTENT.
+    Only reads.
     """
     buildings = content.eligible_location_buildings(language, difficulty, db)
     rest = set(buildings).difference(exclude)
     if difficulty == Difficulty.BASIC:
-        building = next(iter(_buildings_by_size(exclude, buildings)), None)
+        in_game = content.location_buildings(exclude, db)
+        building = next(iter(_buildings_by_size(exclude, in_game)), None)
         rest = {location_id for location_id in rest if buildings[location_id] == building}
     return _pick(
         count=count,
@@ -120,7 +122,7 @@ def _one_building(
 
 
 def _buildings_by_size(location_ids: Iterable[UUID], buildings: Mapping[UUID, str]) -> list[str]:
-    """Buildings of these locations, most locations first; ineligible locations are ignored."""
+    """Buildings of these locations, most locations first; ones not in `buildings` are ignored."""
     counts = Counter(
         buildings[location_id] for location_id in location_ids if location_id in buildings
     )
