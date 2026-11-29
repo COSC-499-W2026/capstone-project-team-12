@@ -454,6 +454,10 @@ def test_an_admin_photo_is_refused_before_ocr(
     game = verifying_game()
     reads = ocr_reads(("SCI 333", 0.92))
 
-    assert_error(upload(game, user=make_user(role=UserRole.ADMIN)), 403, ErrorCode.FORBIDDEN_ROLE)
+    assert_error(
+        upload(game, user=make_user(role=UserRole.ADMIN)),
+        HTTPStatus.FORBIDDEN,
+        ErrorCode.FORBIDDEN_ROLE,
+    )
 
     assert reads == []
