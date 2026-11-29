@@ -46,7 +46,7 @@ class WithoutRecordings(UploadedAudioService):
 
 
 def use_audio_service(monkeypatch: pytest.MonkeyPatch, service: UploadedAudioService) -> None:
-    monkeypatch.setattr("app.content.interface.get_audio_service", lambda: service)
+    monkeypatch.setattr("app.content.eligibility.get_audio_service", lambda: service)
 
 
 @pytest.fixture(autouse=True)
