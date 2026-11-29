@@ -3,6 +3,7 @@ share. Registered in conftest.py through `pytest_plugins`, next to content_fixtu
 conftest.py is already over 500 lines. Test files import the constants from here."""
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from hashlib import sha256
 from typing import Any
 from uuid import uuid4
@@ -18,6 +19,10 @@ MakeAttempt = Callable[..., PhotoAttempt]
 # fields for make_photo_attempt: a finished run, and a failed one
 DONE: dict[str, Any] = {"status": PhotoAttemptStatus.DONE, "result": PhotoResult.NO_MATCH}
 ERROR: dict[str, Any] = {"status": PhotoAttemptStatus.ERROR}
+# an upload: its Idempotency-Key and the SHA-256 of its file
+KEY = "upload-1"
+SHA = sha256(b"the uploaded file").hexdigest()
+STARTED = datetime(2026, 11, 26, 18, 0, tzinfo=UTC)  # a fixed time, for frozen clocks and rows
 
 
 @pytest.fixture

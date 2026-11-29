@@ -3,7 +3,7 @@ Stage 2: Verification, "Retries and concurrency" and "Key scope"). Integration t
 database; the photo is a fixed byte string, never read by OCR."""
 
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -13,38 +13,21 @@ from PIL import Image
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from verification_fixtures import DONE, ERROR, KEY, SHA, STARTED, MakeAttempt
 
 from app.config import get_settings
 from app.errors import AppError, ErrorCode
-from app.models.enums import LocationStatus, PhotoAttemptStatus, PhotoResult, SkipReason
+from app.models.enums import LocationStatus, PhotoAttemptStatus, SkipReason
 from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
 from app.verification.attempts import PendingAttempt, find_replay, reserve_attempt
 from app.verification.images import PreparedPhoto
 
-MakeAttempt = Callable[..., PhotoAttempt]
-SHA = sha256(b"the uploaded file").hexdigest()
 OTHER_SHA = sha256(b"another file").hexdigest()
-KEY = "upload-1"
-DONE: dict[str, Any] = {"status": PhotoAttemptStatus.DONE, "result": PhotoResult.NO_MATCH}
-ERROR: dict[str, Any] = {"status": PhotoAttemptStatus.ERROR}
-STARTED = datetime(2026, 11, 26, 18, 0, tzinfo=UTC)
 COMPLETED = dict(status=LocationStatus.COMPLETED, points_awarded=100, completed_at=STARTED)
 PHOTO = PreparedPhoto(
     data=b"re-encoded jpeg", enhanced=Image.new("L", (1, 1)), has_camera_exif=True
 )
-
-
-@pytest.fixture
-def game(make_game_session: Callable[..., GameSession]) -> GameSession:
-    return make_game_session()
-
-
-@pytest.fixture
-def location(
-    game: GameSession, make_session_location: Callable[..., SessionLocation]
-) -> SessionLocation:
-    return make_session_location(game, 1, status=LocationStatus.VERIFYING)
 
 
 def _refused(action: Callable[[], object]) -> AppError:
