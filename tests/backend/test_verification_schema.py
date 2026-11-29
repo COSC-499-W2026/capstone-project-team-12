@@ -7,14 +7,12 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from verification_fixtures import DONE, ERROR, MakeAttempt
 
-from app.models.enums import LocationStatus, PhotoAttemptStatus, PhotoResult
+from app.models.enums import PhotoAttemptStatus, PhotoResult
 from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
 
-MakeAttempt = Callable[..., PhotoAttempt]
-DONE = {"status": PhotoAttemptStatus.DONE, "result": PhotoResult.NO_MATCH}
-ERROR = {"status": PhotoAttemptStatus.ERROR}
 PARTIAL_INDEXES = [
     ("uq_photo_attempts_one_processing", ["session_location_id"], "status = 'processing'"),
     (
@@ -28,14 +26,6 @@ PARTIAL_INDEXES = [
         "status <> 'error'",
     ),
 ]
-
-
-@pytest.fixture
-def location(
-    make_game_session: Callable[..., GameSession],
-    make_session_location: Callable[..., SessionLocation],
-) -> SessionLocation:
-    return make_session_location(make_game_session(), 1, status=LocationStatus.VERIFYING)
 
 
 def test_raw_sql_inserts_get_the_server_defaults(db: Session, location: SessionLocation) -> None:

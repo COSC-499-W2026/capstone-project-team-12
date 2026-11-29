@@ -1,5 +1,6 @@
-"""Factories for verification tables (photo_attempts). Registered in conftest.py through
-`pytest_plugins`, next to content_fixtures, because conftest.py is already over 500 lines."""
+"""Factories for verification tables (photo_attempts), and the game and location the photo tests
+share. Registered in conftest.py through `pytest_plugins`, next to content_fixtures, because
+conftest.py is already over 500 lines. Test files import the constants from here."""
 
 from collections.abc import Callable
 from hashlib import sha256
@@ -9,8 +10,27 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.orm import Session
 
-from app.models.game import SessionLocation
+from app.models.enums import LocationStatus, PhotoAttemptStatus, PhotoResult
+from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
+
+MakeAttempt = Callable[..., PhotoAttempt]
+# fields for make_photo_attempt: a finished run, and a failed one
+DONE: dict[str, Any] = {"status": PhotoAttemptStatus.DONE, "result": PhotoResult.NO_MATCH}
+ERROR: dict[str, Any] = {"status": PhotoAttemptStatus.ERROR}
+
+
+@pytest.fixture
+def game(make_game_session: Callable[..., GameSession]) -> GameSession:
+    return make_game_session()
+
+
+@pytest.fixture
+def location(
+    game: GameSession, make_session_location: Callable[..., SessionLocation]
+) -> SessionLocation:
+    """The game's first location, in Stage 2 (verifying)."""
+    return make_session_location(game, 1, status=LocationStatus.VERIFYING)
 
 
 @pytest.fixture
