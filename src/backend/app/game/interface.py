@@ -39,7 +39,6 @@ from uuid import UUID
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.engagement import interface as engagement
 from app.game.clue_plays import record_clue_play
 from app.game.export import list_games_for_export
 from app.game.history import list_history
@@ -54,13 +53,14 @@ from app.game.photo import (
     release_photo,
 )
 from app.game.sessions import (
-    abandon_sessions,
+    archive_class_and_end_games,
     expire_idle_sessions,
     game_already_open,
     idle_condition,
+    leave_class_and_end_games,
+    remove_student_and_end_games,
     session_idle_limit,
 )
-from app.models.enums import SessionEndReason
 from app.models.game import OPEN_SESSION_STATES, GameSession, SessionLocation
 
 __all__ = [
@@ -83,41 +83,6 @@ __all__ = [
     "release_photo",
     "remove_student_and_end_games",
 ]
-
-
-def end_open_sessions(class_id: UUID, db: Session, student_id: UUID | None = None) -> int:
-    """End the open (active or paused) games in a class and return how many ended.
-
-    All students' games when the class is archived, or one student's when they leave or are
-    removed. The games become abandoned with end_reason class_closed, and their unfinished
-    locations are skipped (session_ended). Points already earned stay, and so does
-    last_activity_at, since closing a class isn't something the student did. Doesn't commit.
-    """
-    conditions = [GameSession.class_id == class_id]
-    if student_id is not None:
-        conditions.append(GameSession.student_id == student_id)
-    return len(abandon_sessions(SessionEndReason.CLASS_CLOSED, conditions, db))
-
-
-def archive_class_and_end_games(class_id: UUID, db: Session) -> None:
-    """Archive the class and end every open game in it. The caller checks access; doesn't commit."""
-    engagement.archive_class(class_id, db)
-    end_open_sessions(class_id, db)
-
-
-def remove_student_and_end_games(student_id: UUID, class_id: UUID, db: Session) -> None:
-    """Remove the student from the class and, if they were removed, end their open games in it.
-
-    The caller checks access; doesn't commit.
-    """
-    if engagement.remove_student(student_id, class_id, db):
-        end_open_sessions(class_id, db, student_id=student_id)
-
-
-def leave_class_and_end_games(student_id: UUID, class_id: UUID, db: Session) -> None:
-    """Take the student out of the class and end their open games in it. Doesn't commit."""
-    engagement.leave_class(student_id, class_id, db)
-    end_open_sessions(class_id, db, student_id=student_id)
 
 
 def get_open_session_id(student_id: UUID, db: Session) -> UUID | None:

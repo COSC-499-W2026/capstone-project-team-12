@@ -11,8 +11,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.errors import AppError, ErrorCode
-from app.game.interface import end_open_sessions, get_open_session_id, refuse_if_game_open
-from app.game.sessions import session_idle_limit
+from app.game.interface import get_open_session_id, refuse_if_game_open
+from app.game.sessions import end_open_sessions, session_idle_limit
 from app.models.accounts import ClassStaff, User
 from app.models.engagement import Class, ClassEnrollment
 from app.models.enums import (
@@ -239,7 +239,7 @@ def test_a_class_change_is_not_committed_when_ending_the_games_fails(
     monkeypatch.setattr(db, "commit", spy_commit)
 
     with (
-        patch("app.game.interface.end_open_sessions", side_effect=RuntimeError("cleanup failed")),
+        patch("app.game.sessions.end_open_sessions", side_effect=RuntimeError("cleanup failed")),
         pytest.raises(RuntimeError, match="cleanup failed"),
     ):
         client.request(method, url, headers=headers)
