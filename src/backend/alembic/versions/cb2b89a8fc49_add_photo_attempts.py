@@ -1,7 +1,7 @@
 """add photo attempts
 
 Revision ID: cb2b89a8fc49
-Revises: c4aead9614f3
+Revises: 726f1a45f23b
 Create Date: 2026-11-26 18:43:04.167422
 """
 
@@ -12,7 +12,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "cb2b89a8fc49"
-down_revision: str | None = "c4aead9614f3"
+down_revision: str | None = "726f1a45f23b"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

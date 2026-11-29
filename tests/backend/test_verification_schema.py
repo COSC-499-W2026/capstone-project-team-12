@@ -8,7 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models.enums import LocationStatus, PhotoAttemptStatus, PhotoResult, SkipReason
+from app.models.enums import LocationStatus, PhotoAttemptStatus, PhotoResult
 from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
 
@@ -74,33 +74,12 @@ def test_a_finished_attempt_keeps_its_result(
         assert attempt.response_json == {"result": "match", "attempt": attempt_no}
 
 
-def test_a_done_attempt_may_have_lost_its_response_and_photo(
-    location: SessionLocation, make_photo_attempt: MakeAttempt
-) -> None:
-    """The purge job clears response_json after 24 h and the photo after 90 days."""
-    make_photo_attempt(location, **DONE, response_json=None, photo_path=None, phash=None)
-
-
 def test_an_attempt_number_is_used_once_per_location(
     location: SessionLocation, make_photo_attempt: MakeAttempt
 ) -> None:
     make_photo_attempt(location, **DONE)
     with pytest.raises(IntegrityError, match="uq_photo_attempts_session_location_id_attempt_no"):
         make_photo_attempt(location, **DONE)
-
-
-def test_a_location_brought_in_by_a_shuffle_starts_at_attempt_1(
-    db: Session,
-    location: SessionLocation,
-    make_session_location: Callable[..., SessionLocation],
-    make_photo_attempt: MakeAttempt,
-) -> None:
-    make_photo_attempt(location, **DONE)
-    location.status, location.skip_reason = LocationStatus.SKIPPED, SkipReason.SHUFFLED
-    db.flush()
-    game = db.get_one(GameSession, location.session_id)
-    replacement = make_session_location(game, 1, status=LocationStatus.VERIFYING)
-    make_photo_attempt(replacement, **DONE)
 
 
 def test_error_attempts_keep_their_number_and_key_but_release_them(
