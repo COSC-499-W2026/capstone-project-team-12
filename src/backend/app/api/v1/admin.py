@@ -234,10 +234,10 @@ def patch_user(
     account's next request.
 
     403 FORBIDDEN_ROLE for an admin account, or for content rights on a student account; 404
-    USER_NOT_FOUND for an unknown id; 409 EMAIL_TAKEN if another account has the address; 422
-    VALIDATION_ERROR for a badly formed address or an empty body. Each change is recorded in the
-    admin audit log, as change_email and change_content_rights; a refused request changes and
-    records nothing.
+    USER_NOT_FOUND for an unknown or deleted account; 409 EMAIL_TAKEN if another account has the
+    address; 422 VALIDATION_ERROR for a badly formed address or an empty body. Each change is
+    recorded in the admin audit log, as change_email and change_content_rights; a refused request
+    changes and records nothing.
     """
     user = update_user(
         admin.id, user_id, db, email=fields.email, can_manage_content=fields.can_manage_content

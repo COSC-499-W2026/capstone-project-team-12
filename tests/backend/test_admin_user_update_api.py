@@ -1,6 +1,6 @@
 """PATCH /api/v1/admin/users/{id}: an admin changes a teacher's content rights or corrects the
-email of a teacher or student account. Admin accounts are refused. Each change is recorded in the
-admin audit log; a refused request changes and records nothing."""
+email of a teacher or student account. Admin and deleted accounts are refused. Each change is
+recorded in the admin audit log; a refused request changes and records nothing."""
 
 from collections.abc import Callable
 from http import HTTPStatus
@@ -14,8 +14,9 @@ from httpx2 import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.accounts import staff
+from app.accounts import register
 from app.accounts.interface import update_user
+from app.accounts.staff import deleted_email
 from app.errors import AppError, ErrorCode
 from app.models.accounts import User
 from app.models.content import Location
@@ -116,12 +117,8 @@ def test_a_corrected_address_counts_as_verified(
     ("role", "fields", "status", "code"),
     [
         (UserRole.ADMIN, {"email": "new"}, HTTPStatus.FORBIDDEN, ErrorCode.FORBIDDEN_ROLE),
-        (
-            UserRole.ADMIN,
-            {"can_manage_content": True},
-            HTTPStatus.FORBIDDEN,
-            ErrorCode.FORBIDDEN_ROLE,
-        ),
+        # a staff account deleted with DELETE /admin/users/{id}: no real address may come back
+        ("deleted", {"email": "new"}, HTTPStatus.NOT_FOUND, ErrorCode.USER_NOT_FOUND),
         (
             UserRole.STUDENT,
             {"email": "new", "can_manage_content": True},
@@ -149,12 +146,15 @@ def test_a_refused_change_changes_and_records_nothing(
     make_user: Callable[..., User],
     patch_as: Callable[..., Response],
     assert_error: Callable[[Response, int, ErrorCode], None],
-    role: UserRole,
+    role: str,
     fields: dict[str, Any],
     status: int,
     code: ErrorCode,
 ) -> None:
-    target = make_user(role=role)
+    target = make_user(role=UserRole.STAFF if role == "deleted" else role)
+    if role == "deleted":
+        target.email = deleted_email(target.id)
+        db.flush()
     # "taken" stands for another account's address, "new" for an unused one
     addresses = {"taken": make_user().email, "new": new_email()}
     body = {name: addresses.get(value, value) for name, value in fields.items()}
@@ -185,7 +185,7 @@ def test_an_address_taken_after_the_check_is_409_too(
 ) -> None:
     """Another request takes the address between the check and the update: the unique index
     refuses the update, and that is the same 409 as the check gives."""
-    monkeypatch.setattr(staff, "email_exists", lambda *_: False)
+    monkeypatch.setattr(register, "email_exists", lambda *_: False)
 
     with pytest.raises(AppError) as raised:
         update_user(admin.id, make_user().id, db, email=make_user().email)

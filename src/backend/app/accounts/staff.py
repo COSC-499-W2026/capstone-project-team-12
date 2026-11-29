@@ -16,19 +16,16 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, func, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.accounts.register import (
     DELETED_EMAIL_DOMAIN,
-    EMAIL_TAKEN_MESSAGE,
-    INVALID_EMAIL_MESSAGE,
-    email_exists,
-    email_is_valid,
     insert_user,
+    refuse_taken_email,
+    stored_email,
+    taken_as_409,
 )
 from app.accounts.tokens import revoke_refresh_tokens
-from app.db import violated_constraint
 from app.errors import AppError, ErrorCode
 from app.models.accounts import User
 from app.models.email import TOKEN_KINDS
@@ -54,6 +51,20 @@ def deleted_email(user_id: UUID) -> str:
 def is_deleted(user: User) -> bool:
     """Whether the account was deleted, which can't be undone or repeated."""
     return user.email == deleted_email(user.id)
+
+
+def lock_account(user_id: UUID, db: Session) -> User:
+    """Lock the account an admin changes (lock_user) and return it.
+
+    404 USER_NOT_FOUND for an unknown or deleted account: changing a deleted one would undo part
+    of the deletion.
+    """
+    user = lock_user(user_id, db)
+    if user is None:
+        raise AppError(ErrorCode.USER_NOT_FOUND, USER_NOT_FOUND_MESSAGE)
+    if is_deleted(user):
+        raise AppError(ErrorCode.USER_NOT_FOUND, DELETED_MESSAGE)
+    return user
 
 
 def create_teacher(
@@ -138,12 +149,7 @@ def set_staff_active(admin_id: UUID, user_id: UUID, active: bool, db: Session) -
     404 USER_NOT_FOUND for an unknown or deleted account, 403 FORBIDDEN_ROLE for an admin or
     student account; either records nothing, since nothing changed.
     """
-    user = lock_user(user_id, db)
-    if user is None:
-        raise AppError(ErrorCode.USER_NOT_FOUND, USER_NOT_FOUND_MESSAGE)
-    # reactivating a deleted account would undo part of the deletion
-    if is_deleted(user):
-        raise AppError(ErrorCode.USER_NOT_FOUND, DELETED_MESSAGE)
+    user = lock_account(user_id, db)
     if user.role != UserRole.STAFF:
         # admin accounts are managed with the command-line tool; students are not staff
         raise AppError(ErrorCode.FORBIDDEN_ROLE, ONLY_STAFF_MESSAGE)
@@ -180,14 +186,12 @@ def update_user(
     user is (spec, Forgotten password); links already sent to the old address stop working.
     Content rights take effect on the account's next request, as get_current_user reads them.
 
-    404 USER_NOT_FOUND for an unknown id; 403 FORBIDDEN_ROLE for an admin account, or for content
-    rights on a student account; 422 VALIDATION_ERROR for a badly formed address; 409 EMAIL_TAKEN
-    if another account has it. Every check comes before the first write, so a refused request
-    changes and records nothing.
+    404 USER_NOT_FOUND for an unknown or deleted account; 403 FORBIDDEN_ROLE for an admin account,
+    or for content rights on a student account; 422 VALIDATION_ERROR for a badly formed address;
+    409 EMAIL_TAKEN if another account has it. Every check comes before the first write, so a
+    refused request changes and records nothing.
     """
-    user = lock_user(user_id, db)
-    if user is None:
-        raise AppError(ErrorCode.USER_NOT_FOUND, USER_NOT_FOUND_MESSAGE)
+    user = lock_account(user_id, db)
     if user.role == UserRole.ADMIN:
         # admin accounts are managed with the command-line tool
         raise AppError(ErrorCode.FORBIDDEN_ROLE, ADMIN_ACCOUNT_MESSAGE)
@@ -213,23 +217,16 @@ def update_user(
 
 
 def _correct_email(admin_id: UUID, user: User, email: str, db: Session) -> None:
-    address = email.strip().lower()
-    if not email_is_valid(address):
-        detail = {"in": "body", "field": "email", "message": INVALID_EMAIL_MESSAGE}
-        raise AppError(ErrorCode.VALIDATION_ERROR, INVALID_EMAIL_MESSAGE, [detail])
+    address, details = stored_email(email)
+    if details:
+        raise AppError(ErrorCode.VALIDATION_ERROR, details[0]["message"], details)
     was_verified = user.email_verified_at is not None
     address_changed = address != user.email
     if address_changed:
-        if email_exists(address, db):
-            raise AppError(ErrorCode.EMAIL_TAKEN, EMAIL_TAKEN_MESSAGE)
+        refuse_taken_email(address, db)
         user.email = address
-        try:
+        with taken_as_409():  # another request may take the address after the check above
             db.flush()
-        except IntegrityError as err:
-            # another request took the address after the check above
-            if violated_constraint(err) == "uq_users_email":
-                raise AppError(ErrorCode.EMAIL_TAKEN, EMAIL_TAKEN_MESSAGE) from err
-            raise
         # the old address may be someone else's, so links sent there stop working
         for kind in TOKEN_KINDS:
             EmailService.invalidate_user_tokens(user.id, kind, db)
