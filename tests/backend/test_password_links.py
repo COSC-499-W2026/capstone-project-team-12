@@ -148,26 +148,43 @@ def test_a_dead_link_is_refused_before_the_password_is_hashed(
     assert revoked(db, user) == [False]  # still signed in
 
 
-@pytest.mark.parametrize("case", ["unverified", "inactive", "verify_link", "expired", "missing"])
-def test_a_link_that_cant_reset_is_invalid_and_stays_unused(
-    client: TestClient, db: Session, make_user: Callable[..., User], case: str
+@pytest.mark.parametrize(
+    ("url", "kind", "account"),
+    [
+        pytest.param(
+            URL, EmailKind.RESET_PASSWORD, {"email_verified_at": None}, id="reset-unverified"
+        ),
+        pytest.param(URL, EmailKind.RESET_PASSWORD, {"is_active": False}, id="reset-inactive"),
+        pytest.param(SET_URL, EmailKind.SET_PASSWORD, {"is_active": False}, id="set-inactive"),
+        # a set-password email still queued when the teacher chose a password
+        pytest.param(
+            SET_URL, EmailKind.SET_PASSWORD, {"password_hash": "chosen"}, id="set-has-one"
+        ),
+    ],
+)
+def test_a_link_the_account_cant_use_is_invalid_and_changes_nothing(
+    client: TestClient,
+    db: Session,
+    make_user: Callable[..., User],
+    url: str,
+    kind: EmailKind,
+    account: dict[str, object],
 ) -> None:
-    verified = None if case == "unverified" else datetime.now(UTC)
-    user = make_user(email_verified_at=verified, is_active=case != "inactive")
+    # reset links go to verified addresses; set-password links to accounts an admin just made
+    verified = datetime.now(UTC) if kind == EmailKind.RESET_PASSWORD else None
+    user = make_user(**({"email_verified_at": verified} | account))
+    before = (user.password_hash, user.email_verified_at)
     create_refresh_token(user.id, db)
-    kind = EmailKind.VERIFY_EMAIL if case == "verify_link" else EmailKind.RESET_PASSWORD
     token = EmailService.create_token(user, kind, db)
     link = db.scalars(select(EmailToken).where(EmailToken.user_id == user.id)).one()
-    if case == "expired":
-        link.expires_at = datetime.now(UTC) - timedelta(minutes=1)
-        db.flush()
-    sent = "no-such-token" if case == "missing" else token
-    response = client.post(URL, json={"token": sent, "new_password": NEW})
+
+    response = client.post(url, json={"token": token, "new_password": NEW})
+
     assert response.status_code == HTTPStatus.BAD_REQUEST
     assert response.json()["error"]["code"] == "INVALID_TOKEN"
     db.refresh(user)
     db.refresh(link)
-    assert (user.password_hash, link.used_at) == (None, None)
+    assert (user.password_hash, user.email_verified_at, link.used_at) == (*before, None)
     assert revoked(db, user) == [False]
 
 
@@ -189,22 +206,3 @@ def test_a_set_password_link_sets_the_first_password_once(
     again = client.post(SET_URL, json={"token": token, "new_password": "Another1pass"})
     assert again.status_code == HTTPStatus.BAD_REQUEST
     assert again.json()["error"]["code"] == "INVALID_TOKEN"
-
-
-@pytest.mark.parametrize("case", ["inactive", "has_password"])
-def test_a_set_password_link_the_account_cant_use_is_invalid_and_stays_unused(
-    client: TestClient, db: Session, make_user: Callable[..., User], case: str
-) -> None:
-    # has_password: a set-password email still queued when the teacher chose a password
-    old = hash_password("OldPassword1") if case == "has_password" else None
-    teacher = make_user(role=UserRole.STAFF, is_active=case != "inactive", password_hash=old)
-    token = EmailService.create_token(teacher, EmailKind.SET_PASSWORD, db)
-    link = db.scalars(select(EmailToken).where(EmailToken.user_id == teacher.id)).one()
-
-    response = client.post(SET_URL, json={"token": token, "new_password": NEW})
-
-    assert response.status_code == HTTPStatus.BAD_REQUEST
-    assert response.json()["error"]["code"] == "INVALID_TOKEN"
-    db.refresh(teacher)
-    db.refresh(link)
-    assert (teacher.password_hash, teacher.email_verified_at, link.used_at) == (old, None, None)
