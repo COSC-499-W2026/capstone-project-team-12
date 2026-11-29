@@ -170,8 +170,9 @@ def get_user_accounts(
     ],
 ) -> UserAccountPage:
     """Accounts of any role, students included, whose address or username contains `q`, with
-    whether the address is verified, so the admin can correct it or send a reset link. Ordered
-    and paged like the staff list. Not recorded in the admin audit log.
+    whether the address is verified, so the admin can correct it or send a reset link. Deleted
+    accounts are left out, and the order and paging are the staff list's. Not recorded in the
+    admin audit log.
     """
     found = find_accounts(q, params.offset, params.page_size, db)
     items = [UserAccount.model_validate(user) for user in found.items]
@@ -313,9 +314,9 @@ def post_reset_link(
     has never had a password, such as a teacher whose set-password link expired, gets a new
     set-password link (valid 3 days) instead. A reset email still waiting isn't doubled.
 
-    403 FORBIDDEN_ROLE for an admin account; 404 USER_NOT_FOUND for an unknown id; 422
-    VALIDATION_ERROR for a deactivated account, or one with a password and an unverified address:
-    reset links only go to verified addresses, so correct the address first
+    403 FORBIDDEN_ROLE for an admin account; 404 USER_NOT_FOUND for an unknown or deleted
+    account; 422 VALIDATION_ERROR for a deactivated account, or one with a password and an
+    unverified address: reset links only go to verified addresses, so correct the address first
     (`PATCH /admin/users/{id}`), which verifies it. Recorded in the admin audit log as
     send_reset_link; a refused request queues and records nothing.
     """

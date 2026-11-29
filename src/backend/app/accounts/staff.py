@@ -4,9 +4,9 @@ to correct its email or send it a reset link.
 
 To create one, the admin gives the address, the username and whether the teacher has content
 rights; the teacher then chooses a password from the emailed set-password link (valid 3 days),
-so the account has no password until then. The list holds staff and admin accounts, but not
-deleted ones. Only staff accounts can be deactivated or reactivated, or have content rights;
-admin accounts can't be changed here at all.
+so the account has no password until then. The list holds staff and admin accounts and the
+lookup accounts of any role, but neither finds deleted ones. Only staff accounts can be
+deactivated or reactivated, or have content rights; admin accounts can't be changed here at all.
 
 Nothing here commits: the route commits each change and its audit entry together, and a
 refused request rolls back with nothing written. Reading the list writes nothing.
@@ -112,11 +112,7 @@ def list_staff_accounts(
     themselves. Ordered by username in any case (the order of uq_users_username_lower), then
     by id, so pages don't overlap. An offset past the end gives no items.
     """
-    matching: list[ColumnElement[bool]] = [
-        User.role.in_(LISTED_ROLES),
-        # only a deletion gives an account this domain (deleted_email)
-        ~User.email.endswith(f"@{DELETED_EMAIL_DOMAIN}", autoescape=True),
-    ]
+    matching: list[ColumnElement[bool]] = [User.role.in_(LISTED_ROLES)]
     if email is not None:
         # addresses are stored lowercase
         matching.append(User.email.contains(_search_term(email), autoescape=True))
@@ -126,7 +122,8 @@ def list_staff_accounts(
 def find_accounts(query: str, offset: int, limit: int, db: Session) -> AccountPage:
     """Up to `limit` accounts of any role after the first `offset` whose address or username
     contains `query`, in any case, deactivated ones too. Searched and ordered as
-    list_staff_accounts."""
+    list_staff_accounts, and deleted accounts are left out as there: their usernames all start
+    with deleted-user-, so searching for "deleted" would list every one."""
     term = _search_term(query)
     username = func.lower(User.username)
     matching = [
@@ -142,12 +139,15 @@ def _search_term(text: str) -> str:
 
 
 def _page(matching: list[ColumnElement[bool]], offset: int, limit: int, db: Session) -> AccountPage:
-    total = db.scalar(select(func.count()).select_from(User).where(*matching)) or 0
+    """The page of accounts that match, leaving out deleted ones."""
+    # only a deletion gives an account this domain (deleted_email)
+    where = [*matching, ~User.email.endswith(f"@{DELETED_EMAIL_DOMAIN}", autoescape=True)]
+    total = db.scalar(select(func.count()).select_from(User).where(*where)) or 0
     if offset >= total:
         return AccountPage(items=(), total=total)
     users = db.scalars(
         select(User)
-        .where(*matching)
+        .where(*where)
         .order_by(func.lower(User.username), User.id)
         .offset(offset)
         .limit(limit)
@@ -272,14 +272,13 @@ def send_reset_link(admin_id: UUID, user_id: UUID, db: Session) -> EmailKind:
     A reset email adds nothing while one is still waiting (queue_email); either link is created
     when its email is sent, and only the newest of a kind works.
 
-    404 USER_NOT_FOUND for an unknown id; 403 FORBIDDEN_ROLE for an admin account; 422
-    VALIDATION_ERROR for a deactivated account, or one with a password and an unverified address:
-    reset links only go to verified addresses, so correcting the address (update_user) comes
-    first. The link would be refused in either case. A refused request queues and records nothing.
+    404 USER_NOT_FOUND for an unknown or deleted account; 403 FORBIDDEN_ROLE for an admin account;
+    422 VALIDATION_ERROR for a deactivated account, or one with a password and an unverified
+    address: reset links only go to verified addresses, so correcting the address (update_user)
+    comes first. The link would be refused in either case. A refused request queues and records
+    nothing.
     """
-    user = lock_user(user_id, db)
-    if user is None:
-        raise AppError(ErrorCode.USER_NOT_FOUND, USER_NOT_FOUND_MESSAGE)
+    user = lock_account(user_id, db)
     if user.role == UserRole.ADMIN:
         raise AppError(ErrorCode.FORBIDDEN_ROLE, ADMIN_ACCOUNT_MESSAGE)
     if not user.is_active:

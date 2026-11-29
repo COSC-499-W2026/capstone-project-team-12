@@ -1,5 +1,6 @@
 """GET /api/v1/admin/users?q=: an admin looks up accounts of any role by part of the address or
-username. A blank search is refused, here and on GET /api/v1/admin/staff."""
+username; deleted accounts are left out. A blank search is refused, here and on
+GET /api/v1/admin/staff."""
 
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -10,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
 
+from app.accounts.staff import deleted_email
 from app.errors import ErrorCode
 from app.models.accounts import User
 from app.models.enums import UserRole
@@ -26,6 +28,9 @@ def test_accounts_of_any_role_are_found_by_address_or_username(
     student = make_user(username=f"Kenji_{term}", email_verified_at=datetime.now(UTC))
     teacher = make_user(role=UserRole.STAFF, email=f"t_{term}@example.com")
     other_admin = make_user(role=UserRole.ADMIN, username=f"admin_{term}")
+    gone = uuid4()
+    # its username matches, as every deleted-user-… matches "deleted", but it isn't found
+    make_user(id=gone, username=f"deleted_{term}", email=deleted_email(gone), is_active=False)
     make_user()
 
     response = client.get(

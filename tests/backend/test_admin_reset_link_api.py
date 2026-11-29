@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.accounts.interface import send_reset_link
 from app.accounts.password import hash_password
+from app.accounts.staff import deleted_email
 from app.errors import ErrorCode
 from app.models.accounts import User
 from app.models.email import EmailOutbox
@@ -25,6 +26,7 @@ from app.services.email_sender import send_due_emails
 
 PASSWORD_HASH = hash_password("OldPassword1")
 NEW = "NewPassword1"
+DELETED_ID = uuid4()  # a deleted account's address is made from its id
 
 
 @pytest.fixture
@@ -123,6 +125,12 @@ def test_non_admins_are_403_and_no_mail_is_queued(
     ("fields", "status", "code"),
     [
         ({"role": UserRole.ADMIN}, HTTPStatus.FORBIDDEN, ErrorCode.FORBIDDEN_ROLE),
+        # deleted, so also deactivated: 404 as on the other admin changes, not 422
+        (
+            {"id": DELETED_ID, "email": deleted_email(DELETED_ID), "is_active": False},
+            HTTPStatus.NOT_FOUND,
+            ErrorCode.USER_NOT_FOUND,
+        ),
         ({"is_active": False}, HTTPStatus.UNPROCESSABLE_ENTITY, ErrorCode.VALIDATION_ERROR),
         # a reset link would be refused for an unverified address
         ({"email_verified_at": None}, HTTPStatus.UNPROCESSABLE_ENTITY, ErrorCode.VALIDATION_ERROR),
