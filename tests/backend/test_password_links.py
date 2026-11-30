@@ -105,14 +105,17 @@ def test_a_rejected_password_doesnt_use_the_link_up(
     bad: str,
 ) -> None:
     user = make_user(email_verified_at=datetime.now(UTC))
-    create_refresh_token(user.id, db)
+    resetting = kind == EmailKind.RESET_PASSWORD  # a set-password account never signed in
+    if resetting:
+        create_refresh_token(user.id, db)
     token = EmailService.create_token(user, kind, db)
     weak = client.post(url, json={"token": token, "new_password": bad})
     assert (weak.status_code, weak.json()["error"]["code"]) == (
         HTTPStatus.UNPROCESSABLE_ENTITY,
         "VALIDATION_ERROR",
     )
-    assert revoked(db, user) == [False]  # still signed in
+    if resetting:
+        assert revoked(db, user) == [False]  # still signed in
     assert client.post(url, json={"token": token, "new_password": NEW}).status_code == HTTPStatus.OK
 
 
@@ -132,7 +135,9 @@ def test_a_dead_link_is_refused_before_the_password_is_hashed(
 
     monkeypatch.setattr("app.accounts.email_links.hash_password", no_hash)
     user = make_user(email_verified_at=datetime.now(UTC))
-    create_refresh_token(user.id, db)
+    resetting = kind == EmailKind.RESET_PASSWORD  # a set-password account never signed in
+    if resetting:
+        create_refresh_token(user.id, db)
     # e.g. a reset link sent to set-password
     token = EmailService.create_token(user, OTHER_LINK[kind] if case == "wrong_kind" else kind, db)
     link = db.scalars(select(EmailToken).where(EmailToken.user_id == user.id)).one()
@@ -145,7 +150,8 @@ def test_a_dead_link_is_refused_before_the_password_is_hashed(
     response = client.post(url, json={"token": sent, "new_password": NEW})
     assert response.status_code == HTTPStatus.BAD_REQUEST
     assert response.json()["error"]["code"] == "INVALID_TOKEN"
-    assert revoked(db, user) == [False]  # still signed in
+    if resetting:
+        assert revoked(db, user) == [False]  # still signed in
 
 
 @pytest.mark.parametrize(
@@ -170,11 +176,14 @@ def test_a_link_the_account_cant_use_is_invalid_and_changes_nothing(
     kind: EmailKind,
     account: dict[str, object],
 ) -> None:
-    # reset links go to verified addresses; set-password links to accounts an admin just made
-    verified = datetime.now(UTC) if kind == EmailKind.RESET_PASSWORD else None
+    # reset links go to verified addresses that may be signed in on a device; set-password
+    # links to accounts an admin just made, which never signed in
+    resetting = kind == EmailKind.RESET_PASSWORD
+    verified = datetime.now(UTC) if resetting else None
     user = make_user(**({"email_verified_at": verified} | account))
     before = (user.password_hash, user.email_verified_at)
-    create_refresh_token(user.id, db)
+    if resetting:
+        create_refresh_token(user.id, db)
     token = EmailService.create_token(user, kind, db)
     link = db.scalars(select(EmailToken).where(EmailToken.user_id == user.id)).one()
 
@@ -185,7 +194,8 @@ def test_a_link_the_account_cant_use_is_invalid_and_changes_nothing(
     db.refresh(user)
     db.refresh(link)
     assert (user.password_hash, user.email_verified_at, link.used_at) == (*before, None)
-    assert revoked(db, user) == [False]
+    if resetting:
+        assert revoked(db, user) == [False]
 
 
 def test_a_set_password_link_sets_the_first_password_once(
@@ -193,16 +203,19 @@ def test_a_set_password_link_sets_the_first_password_once(
     db: Session,
     make_user: Callable[..., User],
     login: Callable[[str, str], Response],
+    transaction_calls: list[str],
 ) -> None:
     teacher = make_user(role=UserRole.STAFF)  # as the admin API makes it: no password, unverified
     token = EmailService.create_token(teacher, EmailKind.SET_PASSWORD, db)
+    link = db.scalars(select(EmailToken).where(EmailToken.user_id == teacher.id)).one()
 
     response = client.post(SET_URL, json={"token": token, "new_password": NEW})
 
     assert (response.status_code, response.json()) == (HTTPStatus.OK, {"status": "ok"})
+    # releasing the savepoint the link is used in counts as one, the route's commit is the other
+    assert transaction_calls.count("commit") == 2
     db.refresh(teacher)
+    db.refresh(link)
     assert teacher.email_verified_at is not None
+    assert link.used_at is not None
     assert login(teacher.email, NEW).status_code == HTTPStatus.OK
-    again = client.post(SET_URL, json={"token": token, "new_password": "Another1pass"})
-    assert again.status_code == HTTPStatus.BAD_REQUEST
-    assert again.json()["error"]["code"] == "INVALID_TOKEN"

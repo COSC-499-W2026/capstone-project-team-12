@@ -43,9 +43,11 @@ def test_the_command_creates_an_admin_who_can_use_the_admin_api(
     db: Session,
     client: TestClient,
     login: Callable[[str, str], Response],
+    transaction_calls: list[str],
 ) -> None:
     assert create_admin(PASSWORD, PASSWORD) == 0
 
+    assert transaction_calls.count("commit") == 1
     admin = db.scalars(select(User).where(User.email == EMAIL)).one()
     assert (admin.username, admin.role, admin.can_manage_content) == (
         USERNAME,
