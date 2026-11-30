@@ -1,77 +1,24 @@
 """The game side of a photo result (A10 TC1 and TC2, A8 and A9 notes): locking the location
 before the photo is read, then counting the attempt, scoring and moving on."""
 
-from collections.abc import Callable, Iterator
-from datetime import UTC, datetime, timedelta
+from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
-from uuid import UUID
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
+from verification_fixtures import AN_HOUR_AGO, NOW, refused
 
 from app.config import get_settings
-from app.errors import AppError, ErrorCode
+from app.errors import ErrorCode
 from app.game.control import quit_game
 from app.game.current_location import Stage
 from app.game.photo import PhotoProgress, finish_photo_location, lock_photo_location
 from app.game.shuffle import shuffle_game
 from app.models.engagement import Achievement, PointsLedger, UserAchievement
-from app.models.enums import Difficulty, Language, LocationStatus, SessionState, SkipReason
+from app.models.enums import Language, LocationStatus, SessionState, SkipReason
 from app.models.game import GameSession, SessionLocation
-
-NOW = datetime(2026, 11, 11, 20, 0, tzinfo=UTC)
-AN_HOUR_AGO = NOW - timedelta(hours=1)
-CLOCK = ("app.game.photo", "app.game.control", "app.game.status")
-
-
-@pytest.fixture
-def verifying_game(
-    db: Session,
-    make_game_session: Callable[..., GameSession],
-    make_session_location: Callable[..., SessionLocation],
-    freeze_clock: Callable[..., None],
-    playable_location_ids: Callable[..., list[UUID]],
-) -> Callable[..., GameSession]:
-    """A game with `locations` locations, at the first one, which is in Stage 2; the others are
-    pending. All are playable ja/basic locations, so moving on doesn't skip them. The last game
-    action was an hour ago; the clock is frozen at NOW. Other keywords are for the game."""
-
-    def make(locations: int = 2, attempts_used: int = 0, **fields: Any) -> GameSession:
-        freeze_clock(NOW, *CLOCK)
-        if fields.get("state") == SessionState.PAUSED:
-            fields.setdefault("paused_at", AN_HOUR_AGO)
-        game = make_game_session(last_activity_at=AN_HOUR_AGO, **fields)
-        active = playable_location_ids(Language.JA, Difficulty.BASIC)
-        make_session_location(
-            game,
-            1,
-            location_id=active[0],
-            status=LocationStatus.VERIFYING,
-            started_at=NOW - timedelta(minutes=5),
-            arrived_at=NOW - timedelta(minutes=1),
-            attempts_used=attempts_used,
-        )
-        for position in range(2, locations + 1):
-            make_session_location(game, position, location_id=active[position - 1])
-        db.flush()
-        return game
-
-    return make
-
-
-@pytest.fixture
-def statements(db: Session) -> Iterator[list[str]]:
-    """The SQL the session sends, in order."""
-    seen: list[str] = []
-
-    def record(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
-        seen.append(statement)
-
-    bind = db.get_bind()
-    event.listen(bind, "before_cursor_execute", record)
-    yield seen
-    event.remove(bind, "before_cursor_execute", record)
 
 
 def row_at(game: GameSession, position: int, db: Session) -> SessionLocation:
@@ -106,12 +53,6 @@ def outcome(progress: PhotoProgress) -> tuple[LocationStatus, int, int, int]:
 def upcoming(progress: PhotoProgress) -> tuple[int, Stage] | None:
     following = progress.next_location
     return None if following is None else (following.position, following.stage)
-
-
-def refused(call: Callable[[], object]) -> ErrorCode:
-    with pytest.raises(AppError) as error:
-        call()
-    return error.value.code
 
 
 def ledger_rows(row: SessionLocation, db: Session) -> int:
