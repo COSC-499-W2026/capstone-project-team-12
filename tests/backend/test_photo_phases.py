@@ -17,7 +17,8 @@ from verification_fixtures import AN_HOUR_AGO, DONE, KEY, NOW, MakeAttempt, jpeg
 
 from app.errors import ErrorCode
 from app.game.interface import PhotoReplay, PhotoUpload, begin_photo, release_photo
-from app.models.enums import SessionState
+from app.models.accounts import User
+from app.models.enums import SessionEndReason, SessionState
 from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
 
@@ -98,36 +99,57 @@ def test_a_key_with_a_result_is_replayed_in_any_game_state_and_changes_nothing(
     assert (replay, game.state, game.last_activity_at) == (PhotoReplay(stored), *before)
 
 
+@pytest.mark.parametrize("key", [None, KEY], ids=["no-key", "new-key"])
+@pytest.mark.parametrize("fields", ENDED.values(), ids=ENDED)
+def test_a_new_upload_is_refused_unless_the_game_is_active_and_writes_no_attempt(
+    db: Session, verifying_game: Callable[..., GameSession], fields: dict[str, Any], key: str | None
+) -> None:
+    # a key with no result goes through the same checks as no key
+    game = verifying_game(**fields)
+    before = game.last_activity_at
+
+    code = refused(lambda: begin_photo(game.student_id, game.id, io.BytesIO(jpeg()), key, db))
+
+    assert (code, game.last_activity_at) == (ErrorCode.SESSION_NOT_ACTIVE, before)
+    assert db.scalars(select(PhotoAttempt)).all() == []
+    if fields is ENDED["idle"]:
+        assert (game.state, game.end_reason) == (SessionState.ABANDONED, SessionEndReason.EXPIRED)
+
+
 @pytest.mark.parametrize(
-    ("photo", "key", "others", "code"),
+    ("key", "code"),
     [
-        # with a key the file is checked first, since the lookup needs its SHA-256
-        (b"not a photo", KEY, False, ErrorCode.UNSUPPORTED_MEDIA_TYPE),
+        # the lookup needs the file's SHA-256
+        (KEY, ErrorCode.UNSUPPORTED_MEDIA_TYPE),
         # the spec's order
-        (b"not a photo", None, False, ErrorCode.SESSION_NOT_ACTIVE),
-        # a key is never looked up in it
-        (jpeg(), KEY, True, ErrorCode.NOT_FOUND),
-        (jpeg(), None, True, ErrorCode.NOT_FOUND),
+        (None, ErrorCode.SESSION_NOT_ACTIVE),
     ],
-    ids=["key-file-first", "no-key-game-first", "others-key", "others"],
+    ids=["key-file-first", "no-key-game-first"],
 )
-def test_begin_refuses_in_order_and_writes_nothing(
+def test_with_a_key_the_file_is_checked_before_the_game(
+    db: Session, verifying_game: Callable[..., GameSession], key: str | None, code: ErrorCode
+) -> None:
+    game = verifying_game(**COMPLETED)
+
+    sent = io.BytesIO(b"not a photo")
+    assert refused(lambda: begin_photo(game.student_id, game.id, sent, key, db)) == code
+
+
+@pytest.mark.parametrize("key", [None, KEY], ids=["no-key", "key"])
+def test_another_students_game_is_not_found_even_with_its_key_and_file(
     db: Session,
     verifying_game: Callable[..., GameSession],
     make_photo_attempt: MakeAttempt,
-    photo: bytes,
+    make_user: Callable[..., User],
     key: str | None,
-    others: bool,
-    code: ErrorCode,
 ) -> None:
-    game, other = verifying_game(**COMPLETED), verifying_game()
-    # with the key and file sent
+    other = verifying_game()
     store_result(other, make_photo_attempt, db)
 
-    def upload(target: GameSession) -> object:
-        return begin_photo(game.student_id, target.id, io.BytesIO(photo), key, db)
-
-    assert refused(lambda: upload(other if others else game)) == code
+    sent = io.BytesIO(jpeg())
+    assert refused(lambda: begin_photo(make_user().id, other.id, sent, key, db)) == (
+        ErrorCode.NOT_FOUND
+    )
     assert other.last_activity_at == AN_HOUR_AGO
 
 
