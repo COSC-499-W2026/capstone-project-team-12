@@ -19,6 +19,7 @@ from app.accounts.class_staff import (
     invite_assistant,
     list_invitations,
     remove_assistant,
+    transfer_class,
 )
 from app.accounts.email_links import (
     request_password_reset,
@@ -66,6 +67,7 @@ __all__ = [
     "get_profile_classes",
     "invite_assistant",
     "remove_assistant",
+    "transfer_class",
     "accept_invitation",
     "decline_invitation",
     "PendingInvitation",

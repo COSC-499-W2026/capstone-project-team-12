@@ -1,6 +1,7 @@
 """Class staff: the owner and teaching assistants of each class, and the invitations owners send
 to make staff and student accounts assistants. The owner also removes assistants and cancels
-invitations; the invited user lists their invitations and accepts or declines them.
+invitations; the invited user lists their invitations and accepts or declines them. An admin
+transfers a class to another teacher.
 
 Classes and enrolments belong to engagement, so they are read and locked only through its
 interface. A change for one invitee locks that user first, so it can't interleave with another
@@ -19,10 +20,12 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app.accounts.staff import lock_account
 from app.engagement.interface import get_open_class_names, is_actively_enrolled, lock_open_class
 from app.errors import AppError, ErrorCode
 from app.models.accounts import INVITATION_TTL, ClassStaff, ClassStaffInvitation, User
-from app.models.enums import ClassStaffRole, EmailKind, InvitationStatus, UserRole
+from app.models.enums import AuditAction, ClassStaffRole, EmailKind, InvitationStatus, UserRole
+from app.services import audit
 from app.services.email import EmailService
 from app.services.locks import lock_user
 
@@ -150,6 +153,74 @@ def remove_assistant(class_id: UUID, email: str, db: Session) -> bool:
         .returning(ClassStaffInvitation.id)
     ).all()
     return bool(removed or cancelled)
+
+
+def transfer_class(admin_id: UUID, class_id: UUID, new_owner_id: UUID, db: Session) -> UUID:
+    """Make the teacher the owner of the class and return the previous owner's id.
+
+    The previous owner is removed from the class, so they lose access to it; invitations they
+    sent stay open. A new owner who assisted the class is promoted, and their pending invitation
+    to assist it is cancelled. Recorded in the audit log as transfer_class, with the new owner as
+    the target and the previous owner's id in the details.
+
+    Locks the new owner, then the class, as accepting an invitation does, so an accept at the same
+    moment either finishes first, and its assistant is promoted, or finds the invitation
+    cancelled. The caller checks that the user is an admin and owns the transaction; this
+    function never commits.
+
+    Raises:
+        USER_NOT_FOUND: No account has new_owner_id, or it was deleted.
+        FORBIDDEN_ROLE: The account is a student or admin account.
+        VALIDATION_ERROR: The account is deactivated, or already owns the class.
+        NOT_FOUND: Class doesn't exist.
+        CLASS_ARCHIVED: Class is archived.
+    """
+    new_owner = lock_account(new_owner_id, db)
+    if new_owner.role != UserRole.STAFF:
+        raise AppError(ErrorCode.FORBIDDEN_ROLE, "Only a teacher (staff) account can own a class")
+    if not new_owner.is_active:
+        raise _new_owner_error("This account is deactivated")
+    lock_open_class(class_id, db)
+    owner_row = (ClassStaff.class_id == class_id, ClassStaff.role == ClassStaffRole.OWNER)
+    previous_owner_id = db.scalars(select(ClassStaff.user_id).where(*owner_row)).one()
+    if previous_owner_id == new_owner.id:
+        raise _new_owner_error("This account already owns the class")
+
+    # the old row goes first: one owner per class (uq_class_staff_one_owner)
+    db.execute(delete(ClassStaff).where(*owner_row))
+    db.execute(
+        insert(ClassStaff)
+        .values(class_id=class_id, user_id=new_owner.id, role=ClassStaffRole.OWNER)
+        # an assistant of the class is promoted
+        .on_conflict_do_update(
+            index_elements=[ClassStaff.class_id, ClassStaff.user_id],
+            set_={"role": ClassStaffRole.OWNER},
+        )
+    )
+    db.execute(
+        update(ClassStaffInvitation)
+        .where(
+            ClassStaffInvitation.class_id == class_id,
+            ClassStaffInvitation.invitee_id == new_owner.id,
+            ClassStaffInvitation.status == InvitationStatus.PENDING,
+        )
+        .values(status=InvitationStatus.CANCELLED)
+    )
+    audit.record(
+        admin_id,
+        AuditAction.TRANSFER_CLASS,
+        db,
+        target_user_id=new_owner.id,
+        target_class_id=class_id,
+        details={"previous_owner_id": str(previous_owner_id)},
+    )
+    db.flush()
+    return previous_owner_id
+
+
+def _new_owner_error(message: str) -> AppError:
+    detail = {"in": "body", "field": "new_owner_id", "message": message}
+    return AppError(ErrorCode.VALIDATION_ERROR, message, [detail])
 
 
 def accept_invitation(user_id: UUID, invitation_id: UUID, db: Session) -> UUID:
