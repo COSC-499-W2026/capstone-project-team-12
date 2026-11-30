@@ -23,11 +23,13 @@ def test_owner_can_generate_additional_code(
     make_user: Callable[..., User],
     make_class: Callable[..., Class],
     make_class_staff: Callable[..., object],
+    transaction_calls: list[str],
 ) -> None:
     teacher = make_user(role=UserRole.STAFF)
     school_class = make_class()
     make_class_staff(school_class, teacher)
 
+    transaction_calls.clear()
     response = client.post(
         f"{URL}/{school_class.id}/access-codes",
         json={
@@ -36,6 +38,7 @@ def test_owner_can_generate_additional_code(
         },
         headers=auth_headers(teacher),
     )
+    assert transaction_calls.count("commit") == 1
 
     assert response.status_code == 201
     data = response.json()
@@ -57,16 +60,19 @@ def test_student_account_ta_can_generate_code(
     make_user: Callable[..., User],
     make_class: Callable[..., Class],
     make_class_staff: Callable[..., object],
+    transaction_calls: list[str],
 ) -> None:
     ta = make_user(role=UserRole.STUDENT)
     school_class = make_class()
     make_class_staff(school_class, ta, role=ClassStaffRole.ASSISTANT)
 
+    transaction_calls.clear()
     response = client.post(
         f"{URL}/{school_class.id}/access-codes",
         json={},
         headers=auth_headers(ta),
     )
+    assert transaction_calls.count("commit") == 1
 
     assert response.status_code == 201
     assert response.json()["class_id"] == str(school_class.id)
@@ -78,17 +84,20 @@ def test_code_defaults_to_semester_end(
     make_user: Callable[..., User],
     make_class: Callable[..., Class],
     make_class_staff: Callable[..., object],
+    transaction_calls: list[str],
 ) -> None:
     teacher = make_user(role=UserRole.STAFF)
     semester = f"{datetime.now(UTC).year + 1}W1"
     school_class = make_class(semester=semester)
     make_class_staff(school_class, teacher)
 
+    transaction_calls.clear()
     response = client.post(
         f"{URL}/{school_class.id}/access-codes",
         json={},
         headers=auth_headers(teacher),
     )
+    assert transaction_calls.count("commit") == 1
 
     assert response.status_code == 201
     assert datetime.fromisoformat(response.json()["expires_at"]) == semester_end_expiration(

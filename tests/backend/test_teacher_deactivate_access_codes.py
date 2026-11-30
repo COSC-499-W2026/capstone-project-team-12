@@ -25,13 +25,16 @@ def test_owner_deactivates_code(
     make_class: Callable[..., Class],
     make_class_staff: Callable[..., object],
     make_access_code: Callable[..., AccessCode],
+    transaction_calls: list[str],
 ) -> None:
     owner = make_user(role=UserRole.STAFF)
     school_class = make_class()
     make_class_staff(school_class, owner)
     code = make_access_code(school_class)
 
+    transaction_calls.clear()
     response = client.patch(f"{ROUTE}/{code.id}", headers=auth_headers(owner))
+    assert transaction_calls.count("commit") == 1
 
     assert response.status_code == 204
     assert response.content == b""
@@ -47,13 +50,16 @@ def test_assistant_can_deactivate_code(
     make_class: Callable[..., Class],
     make_class_staff: Callable[..., object],
     make_access_code: Callable[..., AccessCode],
+    transaction_calls: list[str],
 ) -> None:
     assistant = make_user()
     school_class = make_class()
     make_class_staff(school_class, assistant, role=ClassStaffRole.ASSISTANT)
     code = make_access_code(school_class)
 
+    transaction_calls.clear()
     response = client.patch(f"{ROUTE}/{code.id}", headers=auth_headers(assistant))
+    assert transaction_calls.count("commit") == 1
 
     assert response.status_code == 204
     db.refresh(code)
@@ -160,14 +166,19 @@ def test_deactivation_is_idempotent(
     make_class: Callable[..., Class],
     make_class_staff: Callable[..., object],
     make_access_code: Callable[..., AccessCode],
+    transaction_calls: list[str],
 ) -> None:
     owner = make_user(role=UserRole.STAFF)
     school_class = make_class()
     make_class_staff(school_class, owner)
     code = make_access_code(school_class)
 
+    transaction_calls.clear()
     first = client.patch(f"{ROUTE}/{code.id}", headers=auth_headers(owner))
+    assert transaction_calls.count("commit") == 1
+    transaction_calls.clear()
     second = client.patch(f"{ROUTE}/{code.id}", headers=auth_headers(owner))
+    assert transaction_calls.count("commit") == 1
 
     assert first.status_code == 204
     assert second.status_code == 204
@@ -184,6 +195,7 @@ def test_deactivation_preserves_existing_enrolment(
     make_class_staff: Callable[..., object],
     make_access_code: Callable[..., AccessCode],
     make_enrollment: Callable[..., object],
+    transaction_calls: list[str],
 ) -> None:
     owner = make_user(role=UserRole.STAFF)
     student = make_user()
@@ -192,7 +204,9 @@ def test_deactivation_preserves_existing_enrolment(
     code = make_access_code(school_class)
     enrolment = make_enrollment(student, school_class, access_code_id=code.id)
 
+    transaction_calls.clear()
     response = client.patch(f"{ROUTE}/{code.id}", headers=auth_headers(owner))
+    assert transaction_calls.count("commit") == 1
 
     assert response.status_code == 204
     db.refresh(enrolment)
@@ -276,6 +290,7 @@ def test_deactivated_code_cannot_be_used_to_join(
     make_class: Callable[..., Class],
     make_class_staff: Callable[..., object],
     make_access_code: Callable[..., AccessCode],
+    transaction_calls: list[str],
 ) -> None:
     owner = make_user(role=UserRole.STAFF)
     student = make_user(role=UserRole.STUDENT)
@@ -283,10 +298,12 @@ def test_deactivated_code_cannot_be_used_to_join(
     make_class_staff(school_class, owner)
     code = make_access_code(school_class)
 
+    transaction_calls.clear()
     deactivate_response = client.patch(
         f"{ROUTE}/{code.id}",
         headers=auth_headers(owner),
     )
+    assert transaction_calls.count("commit") == 1
 
     assert deactivate_response.status_code == 204
 

@@ -23,17 +23,20 @@ def test_owner_updates_class_name(
     make_class: Callable[..., Class],
     make_class_staff: Callable[..., ClassStaff],
     auth_headers: Callable[[User], dict[str, str]],
+    transaction_calls: list[str],
 ) -> None:
     owner = make_user(role=UserRole.STAFF)
     school_class = make_class()
     make_class_staff(school_class, owner)
     original_language = school_class.target_language
 
+    transaction_calls.clear()
     response = client.patch(
         f"{URL}/{school_class.id}",
         json={"name": "JAPN 102 - Updated"},
         headers=auth_headers(owner),
     )
+    assert transaction_calls.count("commit") == 1
 
     assert response.status_code == 200, response.text
     assert response.json()["name"] == "JAPN 102 - Updated"
@@ -50,16 +53,19 @@ def test_owner_disables_leaderboard(
     make_class: Callable[..., Class],
     make_class_staff: Callable[..., ClassStaff],
     auth_headers: Callable[[User], dict[str, str]],
+    transaction_calls: list[str],
 ) -> None:
     owner = make_user(role=UserRole.STAFF)
     school_class = make_class()
     make_class_staff(school_class, owner)
 
+    transaction_calls.clear()
     response = client.patch(
         f"{URL}/{school_class.id}",
         json={"leaderboard_enabled": False},
         headers=auth_headers(owner),
     )
+    assert transaction_calls.count("commit") == 1
 
     assert response.status_code == 200, response.text
     assert response.json()["leaderboard_enabled"] is False
@@ -75,6 +81,7 @@ def test_owner_updates_both_settings(
     make_class: Callable[..., Class],
     make_class_staff: Callable[..., ClassStaff],
     auth_headers: Callable[[User], dict[str, str]],
+    transaction_calls: list[str],
 ) -> None:
     owner = make_user(role=UserRole.STAFF)
     school_class = make_class()
@@ -82,6 +89,7 @@ def test_owner_updates_both_settings(
     original_language = school_class.target_language
     original_semester = school_class.semester
 
+    transaction_calls.clear()
     response = client.patch(
         f"{URL}/{school_class.id}",
         json={
@@ -90,6 +98,7 @@ def test_owner_updates_both_settings(
         },
         headers=auth_headers(owner),
     )
+    assert transaction_calls.count("commit") == 1
 
     assert response.status_code == 200, response.text
 
