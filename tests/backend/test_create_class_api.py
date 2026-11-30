@@ -10,8 +10,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.engagement import classes as engagement_classes
 from app.engagement.classes import semester_end_expiration
-from app.errors import ErrorCode
+from app.errors import AppError, ErrorCode
 from app.models.accounts import ClassStaff, User
 from app.models.engagement import (
     ACCESS_CODE_ALPHABET,
@@ -40,14 +41,17 @@ def test_teacher_creates_class_with_initial_code(
     db: Session,
     make_user: Callable[..., User],
     auth_headers: Callable[[User], dict[str, str]],
+    transaction_calls: list[str],
 ) -> None:
     teacher = make_user(role=UserRole.STAFF)
 
+    transaction_calls.clear()
     response = client.post(
         URL,
         json=payload(max_uses=25),
         headers=auth_headers(teacher),
     )
+    assert transaction_calls.count("commit") == 1
 
     assert response.status_code == 201, response.text
 
@@ -86,10 +90,12 @@ def test_teacher_creates_class_with_initial_code(
     assert access_code.uses_count == 0
 
     assert UUID(body["access_code_id"]) == access_code.id
+    transaction_calls.clear()
     response = client.patch(
         f"/api/v1/teacher/access-codes/{body['access_code_id']}",
         headers=auth_headers(teacher),
     )
+    assert transaction_calls.count("commit") == 1
     assert response.status_code == 204, response.text
     db.refresh(access_code)
     assert not access_code.is_active
@@ -172,6 +178,8 @@ def test_expired_code_rolls_back_class_creation(
     assert response.status_code == 422, response.text
     assert response.json()["error"]["code"] == ErrorCode.VALIDATION_ERROR.value
 
+    # The test client shares this session instead of closing it after the request.
+    db.rollback()
     assert db.scalars(select(Class)).all() == []
     assert db.scalars(select(ClassStaff)).all() == []
     assert db.scalars(select(AccessCode)).all() == []
@@ -193,6 +201,8 @@ def test_naive_expiration_rolls_back_creation(
     )
 
     assert response.status_code == 422, response.text
+    # The test client shares this session instead of closing it after the request.
+    db.rollback()
     assert db.scalars(select(Class)).all() == []
     assert db.scalars(select(AccessCode)).all() == []
 
@@ -221,6 +231,7 @@ def test_teacher_creates_class_with_default_expiration(
     db: Session,
     make_user: Callable[..., User],
     auth_headers: Callable[[User], dict[str, str]],
+    transaction_calls: list[str],
 ) -> None:
     teacher = make_user(role=UserRole.STAFF)
 
@@ -230,11 +241,13 @@ def test_teacher_creates_class_with_default_expiration(
     # Use a future W1 semester so this test remains valid after 2026.
     request["semester"] = f"{datetime.now(UTC).year + 1}W1"
 
+    transaction_calls.clear()
     response = client.post(
         URL,
         json=request,
         headers=auth_headers(teacher),
     )
+    assert transaction_calls.count("commit") == 1
 
     assert response.status_code == 201, response.text
 
@@ -243,3 +256,28 @@ def test_teacher_creates_class_with_default_expiration(
 
     assert access_code is not None
     assert access_code.expires_at == semester_end_expiration(request["semester"])
+
+
+def test_initial_code_failure_commits_nothing(
+    client: TestClient,
+    make_user: Callable[..., User],
+    auth_headers: Callable[[User], dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    transaction_calls: list[str],
+) -> None:
+    teacher = make_user(role=UserRole.STAFF)
+    headers = auth_headers(teacher)
+    transaction_calls.clear()
+
+    def fail_to_generate_code(*args: object, **kwargs: object) -> AccessCode:
+        raise AppError(ErrorCode.VALIDATION_ERROR, "Initial access code could not be generated.")
+
+    monkeypatch.setattr(engagement_classes, "generate_access_code", fail_to_generate_code)
+
+    response = client.post(URL, json=payload(), headers=headers)
+
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == ErrorCode.VALIDATION_ERROR.value
+    assert "flush" in transaction_calls
+    assert "commit" not in transaction_calls
+    assert "rollback" not in transaction_calls

@@ -50,6 +50,7 @@ from app.engagement.class_statistics import (
 )
 from app.engagement.classes import (
     create_class,
+    create_class_with_code,
     deactivate_access_code,
     generate_access_code,
     get_open_class_names,
@@ -113,6 +114,7 @@ __all__ = [
     "EngagementResult",
     "apply_location_result",
     "create_class",
+    "create_class_with_code",
     "deactivate_access_code",
     "enrolment_ended_by_archive",
     "generate_access_code",
