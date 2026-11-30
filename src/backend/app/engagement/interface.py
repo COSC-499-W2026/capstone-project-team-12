@@ -59,7 +59,6 @@ from app.engagement.classes import (
     update_class_settings,
 )
 from app.engagement.daily_challenges import ensure_daily_challenges, list_daily_challenges
-from app.engagement.leaderboard import LeaderboardEntry, get_class_leaderboard
 from app.engagement.leaderboard import (
     LeaderboardEntry,
     get_class_leaderboard,
