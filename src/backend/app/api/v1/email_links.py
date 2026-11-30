@@ -1,5 +1,6 @@
 """Auth routes reached from an email or before login: verify the address, resend the link,
-forget and reset the password (A3). None of them need an access token."""
+forget and reset the password, and set a new staff account's first password. None of them need
+an access token."""
 
 from http import HTTPStatus
 from typing import Annotated
@@ -8,13 +9,14 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
-from app.accounts.email_links import (
+from app.accounts.interface import (
+    email_is_valid,
     request_password_reset,
     request_verification_email,
     reset_password,
+    set_password,
     verify_email,
 )
-from app.accounts.register import email_is_valid
 from app.db import get_db
 from app.errors import error_responses
 
@@ -27,6 +29,10 @@ class TokenRequest(BaseModel):
 
 class ResetPasswordRequest(TokenRequest):
     new_password: str = Field(max_length=200)  # the rules are checked by the service (422)
+
+
+class SetPasswordRequest(ResetPasswordRequest):
+    """The token from the set-password email and the account's first password."""
 
 
 class EmailRequest(BaseModel):
@@ -102,5 +108,26 @@ def post_reset_password(
     token already issued still works until it expires (60 minutes).
     """
     reset_password(request.token, request.new_password, db)
+    db.commit()
+    return StatusResponse()
+
+
+@email_links_router.post(
+    "/set-password",
+    operation_id="setPassword",
+    responses=error_responses(HTTPStatus.BAD_REQUEST),  # INVALID_TOKEN
+)
+def post_set_password(
+    request: SetPasswordRequest, db: Annotated[Session, Depends(get_db)]
+) -> StatusResponse:
+    """Choose the first password of a staff account an admin created, with the token from the
+    set-password email (valid 3 days). This also marks the address verified, and the account can
+    then sign in.
+
+    400 INVALID_TOKEN for a used or expired link, a link of another kind, or a link for an
+    account that is deactivated or already has a password. A password that breaks the rules is
+    422 and leaves the link usable.
+    """
+    set_password(request.token, request.new_password, db)
     db.commit()
     return StatusResponse()

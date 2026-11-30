@@ -1,4 +1,5 @@
-"""Email verification, the forgot-password request and the password reset (A3).
+"""Email verification, the forgot-password request, the password reset and the first password
+of a staff account an admin created.
 
 A request that can't be served gets the same answer and does nothing: an unknown or inactive
 address, a resend for an address that is already verified or still has a verify mail waiting,
@@ -9,6 +10,7 @@ sign-up included, not requests. Response times still differ a little between rea
 unknown addresses. Nothing here commits; the route does.
 """
 
+from collections.abc import Callable
 from datetime import timedelta
 from uuid import UUID
 
@@ -43,23 +45,13 @@ def verify_email(token: str, db: Session) -> None:
 def reset_password(token: str, new_password: str, db: Session) -> None:
     """Set a new password with a link from the reset email.
 
-    The password is checked first, so a weak one (422) doesn't use the link up. A bad link, or
-    one for an account that is deactivated or unverified, is INVALID_TOKEN (400) and stays unused.
-    The link is looked at twice: unlocked before the hash, so unknown tokens don't pay for
-    bcrypt, and again when it is consumed, which is the check that counts. A reset revokes all
-    the user's refresh tokens, in the same transaction; a refused one revokes nothing.
+    A link for an account that is deactivated or unverified is refused like any bad link (see
+    _use_password_link). A reset revokes all the user's refresh tokens, in the same transaction;
+    a refused one revokes nothing.
     """
-    validate_password_security(new_password)
-    # a made-up or stale token is refused before the slow hash, so it costs no CPU
-    if not EmailService.is_link_live(token, EmailKind.RESET_PASSWORD, db):
-        raise AppError(ErrorCode.INVALID_TOKEN, INVALID_LINK)
-    password_hash = hash_password(new_password)  # slow (bcrypt), so before the user is locked
-    with db.begin_nested():  # a refused link is rolled back, so it isn't used up
-        used = EmailService.consume_token(token, EmailKind.RESET_PASSWORD, db)  # locks the user
-        user = db.get_one(User, used.user_id, populate_existing=True)
-        if not user.is_active or user.email_verified_at is None:
-            raise AppError(ErrorCode.INVALID_TOKEN, INVALID_LINK)
-    user.password_hash = password_hash
+    user = _use_password_link(
+        token, new_password, EmailKind.RESET_PASSWORD, lambda u: u.email_verified_at is not None, db
+    )
     cancel_waiting_reset_mail(user.id, db)
     # an unused set-password link (3 days) could overwrite the new password
     EmailService.invalidate_user_tokens(user.id, EmailKind.SET_PASSWORD, db)
@@ -67,6 +59,47 @@ def reset_password(token: str, new_password: str, db: Session) -> None:
     # An access token already issued still works until it expires (60 minutes).
     revoke_refresh_tokens(user.id, db)
     db.flush()
+
+
+def set_password(token: str, new_password: str, db: Session) -> None:
+    """Set the first password of a staff account with a link from the set-password email, and
+    mark its address verified.
+
+    A link for an account that is deactivated or already has a password is refused like any bad
+    link (see _use_password_link). The second case is a set-password email still queued when the
+    teacher chose a password: its link must not replace that password.
+    """
+    user = _use_password_link(
+        token, new_password, EmailKind.SET_PASSWORD, lambda u: u.password_hash is None, db
+    )
+    if user.email_verified_at is None:
+        user.email_verified_at = func.now()
+    db.flush()
+
+
+def _use_password_link(
+    token: str, new_password: str, kind: EmailKind, can_use: Callable[[User], bool], db: Session
+) -> User:
+    """Use a reset or set-password link to store the new password, and return its user.
+
+    The password is checked first, so a weak one (422) doesn't use the link up. A bad link, or one
+    for an account that is deactivated or that `can_use` refuses, is INVALID_TOKEN (400) and stays
+    unused. The link is looked at twice: unlocked before the hash, so unknown tokens don't pay for
+    bcrypt, and again when it is consumed, which is the check that counts. `can_use` runs with the
+    user locked.
+    """
+    validate_password_security(new_password)
+    # a made-up or stale token is refused before the slow hash, so it costs no CPU
+    if not EmailService.is_link_live(token, kind, db):
+        raise AppError(ErrorCode.INVALID_TOKEN, INVALID_LINK)
+    password_hash = hash_password(new_password)  # slow (bcrypt), so before the user is locked
+    with db.begin_nested():  # a refused link is rolled back, so it isn't used up
+        used = EmailService.consume_token(token, kind, db)  # locks the user
+        user = db.get_one(User, used.user_id, populate_existing=True)
+        if not user.is_active or not can_use(user):
+            raise AppError(ErrorCode.INVALID_TOKEN, INVALID_LINK)
+    user.password_hash = password_hash
+    return user
 
 
 def cancel_waiting_reset_mail(user_id: UUID, db: Session) -> None:
