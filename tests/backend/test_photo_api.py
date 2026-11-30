@@ -150,13 +150,16 @@ def test_a_photo_of_the_right_sign_completes_the_location(
     verifying_game: Callable[..., GameSession],
     ocr_reads: Callable[..., list[int]],
     stored_media_dir: Path,
+    transaction_calls: list[str],
 ) -> None:
     game = verifying_game()
     reads = ocr_reads(("SCI 333", 0.92))
+    commits = transaction_calls.count("commit")
 
     response = upload(game, jpeg(camera="PhoneMaker"))
 
     assert response.status_code == HTTPStatus.OK, response.text
+    assert transaction_calls.count("commit") - commits == 2  # begin_photo, then finish_photo
     body = response.json()
     assert set(body) == RESULT_FIELDS
     assert (body["result"], body["attempt"], body["attempts_remaining"]) == ("match", 1, 5)
@@ -185,12 +188,15 @@ def test_six_photos_of_another_room_fail_the_location(
     verifying_game: Callable[..., GameSession],
     ocr_reads: Callable[..., list[int]],
     assert_error: Callable[[Response, int, ErrorCode], None],
+    transaction_calls: list[str],
 ) -> None:
     game = verifying_game()
     ocr_reads(("LIB 312", 0.95))
 
     for attempt in range(1, 6):
+        commits = transaction_calls.count("commit")
         body = upload(game).json()
+        assert transaction_calls.count("commit") - commits == 2
         assert (body["result"], body["attempt"], body["attempts_remaining"]) == (
             "no_match",
             attempt,
@@ -199,9 +205,11 @@ def test_six_photos_of_another_room_fail_the_location(
         assert codes(body) == ["VERIFY_NO_MATCH"]
         assert body["location_result"] is body["engagement"] is body["next"] is None
         assert body["summary"] is None
+    commits = transaction_calls.count("commit")
     response = upload(game)
     body = response.json()
 
+    assert transaction_calls.count("commit") - commits == 2
     assert "LIB312" not in response.text and "LIB 312" not in response.text
     assert (body["result"], body["attempt"], body["attempts_remaining"]) == ("no_match", 6, 0)
     assert codes(body) == ["VERIFY_EXHAUSTED"]
@@ -218,12 +226,15 @@ def test_an_unclear_photo_uses_an_attempt(
     upload: Callable[..., Response],
     verifying_game: Callable[..., GameSession],
     ocr_reads: Callable[..., list[int]],
+    transaction_calls: list[str],
 ) -> None:
     game = verifying_game()
     ocr_reads(("SCI 334", 0.9))
+    commits = transaction_calls.count("commit")
 
     body = upload(game).json()
 
+    assert transaction_calls.count("commit") - commits == 2
     assert (body["result"], body["attempt"], codes(body)) == ("unclear", 1, ["VERIFY_UNCLEAR"])
     assert body["location_result"] is body["next"] is None
     db.expire_all()
@@ -246,6 +257,7 @@ def test_the_last_location_completes_the_game(
     upload: Callable[..., Response],
     verifying_game: Callable[..., GameSession],
     ocr_reads: Callable[..., list[int]],
+    transaction_calls: list[str],
     sign: str,
     attempts_used: int,
     phrase: str,
@@ -254,9 +266,11 @@ def test_the_last_location_completes_the_game(
 ) -> None:
     game = verifying_game(locations=1, attempts_used=attempts_used)
     ocr_reads((sign, 0.92))
+    commits = transaction_calls.count("commit")
 
     body = upload(game).json()
 
+    assert transaction_calls.count("commit") - commits == 2
     assert codes(body) == [phrase, "SESSION_COMPLETE"]
     assert body["location_result"] == {"status": status, "points_awarded": points}
     assert body["next"] is None
@@ -354,17 +368,22 @@ def test_a_repeated_key_returns_the_first_response_and_uses_no_attempt(
     verifying_game: Callable[..., GameSession],
     ocr_reads: Callable[..., list[int]],
     assert_error: Callable[[Response, int, ErrorCode], None],
+    transaction_calls: list[str],
     locations: int,
     sign: str,
     attempts_used: int,
 ) -> None:
     game = verifying_game(locations=locations, attempts_used=attempts_used)
     reads = ocr_reads((sign, 0.92))
+    commits = transaction_calls.count("commit")
     first = upload(game, key=KEY)
+    assert transaction_calls.count("commit") - commits == 2
     reads.clear()
+    commits = transaction_calls.count("commit")
 
     again = upload(game, key=KEY)
 
+    assert transaction_calls.count("commit") - commits == 1  # begin_photo only: the replay
     assert (first.status_code, again.status_code) == (HTTPStatus.OK, HTTPStatus.OK)
     assert again.json() == first.json() and reads == []  # no OCR again
     reused = upload(game, jpeg("black"), KEY)
@@ -429,6 +448,7 @@ def test_the_attempt_is_committed_before_the_photo_is_read(
 
     assert upload(game).status_code == HTTPStatus.OK
     assert seen == [(1, PhotoAttemptStatus.PROCESSING)]
+    assert transaction_calls.count("commit") - commits == 2  # and finish_photo committed
 
 
 def age_the_attempt(game: GameSession, db: Session) -> None:  # as old as the timeout
