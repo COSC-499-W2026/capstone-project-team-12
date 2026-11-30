@@ -51,6 +51,7 @@ def test_content_rights_take_effect_on_the_next_request(
     patch_as: Callable[..., Response],
     auth_headers: Callable[[User], dict[str, str]],
     assert_error: Callable[[Response, int, ErrorCode], None],
+    transaction_calls: list[str],
 ) -> None:
     teacher = make_user(role=UserRole.STAFF)
     location = make_location()
@@ -64,6 +65,7 @@ def test_content_rights_take_effect_on_the_next_request(
     granted = patch_as(admin, teacher.id, can_manage_content=True)
 
     assert granted.status_code == HTTPStatus.OK, granted.text
+    assert transaction_calls.count("commit") == 1
     assert granted.json()["can_manage_content"] is True
     assert delete_location().status_code == HTTPStatus.NO_CONTENT
     assert patch_as(admin, teacher.id, can_manage_content=False).status_code == HTTPStatus.OK
