@@ -1,4 +1,5 @@
-"""Admin API: staff accounts, content rights, and exporting or deleting a user's data.
+"""Admin API: staff accounts, content rights, looking up any account to correct its email or send
+it a reset link, and exporting or deleting a user's data.
 
 Every route needs an admin account; anyone else gets 403 FORBIDDEN_ROLE, and a deactivated
 admin 403 ACCOUNT_DISABLED. Admin accounts are only created with the command-line tool, never
@@ -8,11 +9,11 @@ records nothing, and other reads are not recorded.
 
 from datetime import datetime
 from http import HTTPStatus
-from typing import Annotated
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 
 from app.accounts.interface import (
@@ -20,10 +21,13 @@ from app.accounts.interface import (
     anonymise_user,
     create_teacher,
     export_user,
+    find_accounts,
     get_current_user,
     list_staff_accounts,
     require_admin,
+    send_reset_link,
     set_staff_active,
+    update_user,
 )
 from app.api.pagination import Page, PageParams, page_params
 from app.db import get_db
@@ -33,6 +37,9 @@ from app.models.enums import UserRole
 
 admin_router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
+# a search needs a character that isn't a space: a blank one would match every account
+SEARCH_PATTERN = r"\S"
+
 
 class CreateStaffRequest(BaseModel):
     """A new teacher account. The teacher sets the password from the emailed link."""
@@ -40,15 +47,12 @@ class CreateStaffRequest(BaseModel):
     # an unknown field such as "role" is refused rather than ignored: this only makes teachers
     model_config = ConfigDict(extra="forbid")
 
+    # the address and username rules are checked when the account is added, as at sign-up
     email: str = Field(
-        min_length=1,
-        max_length=254,
         description="The teacher's address, used to sign in. Stored lowercase.",
         examples=["tanaka@example.com"],
     )
     username: str = Field(
-        min_length=3,
-        max_length=30,
         description="3 to 30 characters with no space at either end; unique in any case.",
         examples=["Tanaka-sensei"],
     )
@@ -77,6 +81,44 @@ class StaffAccountPage(Page[StaffAccount]):
     """A page of staff and admin accounts (docs/api-conventions.md, Pagination)."""
 
 
+class UserAccount(StaffAccount):
+    """An account of any role as the admin pages show it, with whether its address is verified."""
+
+    email_verified_at: datetime | None = Field(
+        description="Null until the address is verified. Reset links only go to verified ones."
+    )
+
+
+class UserAccountPage(Page[UserAccount]):
+    """A page of accounts of any role (docs/api-conventions.md, Pagination)."""
+
+
+class UpdateUserRequest(BaseModel):
+    """What to change. Send at least one field; the other stays as it is."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: str | None = Field(
+        default=None,
+        description=(
+            "Correct the address of a staff or student account, e.g. a mistyped one. Stored "
+            "lowercase. It counts as verified, since the admin has checked who the user is, and "
+            "links already sent to the old address stop working."
+        ),
+        examples=["tanaka@example.com"],
+    )
+    can_manage_content: bool | None = Field(
+        default=None,
+        description="Content rights of a staff account. Take effect on its next request.",
+    )
+
+    @model_validator(mode="after")
+    def _something_to_change(self) -> Self:
+        if self.email is None and self.can_manage_content is None:
+            raise ValueError("Send email, can_manage_content or both")
+        return self
+
+
 @admin_router.get(
     "/staff",
     operation_id="listStaffAccounts",
@@ -92,7 +134,8 @@ def get_staff_accounts(
         Query(
             min_length=1,
             max_length=254,
-            description="Only addresses that contain this text, in any case.",
+            pattern=SEARCH_PATTERN,
+            description="Only addresses that contain this text, in any case. Not blank.",
         ),
     ] = None,
 ) -> StaffAccountPage:
@@ -104,6 +147,36 @@ def get_staff_accounts(
     staff = list_staff_accounts(params.offset, params.page_size, db, email=email)
     items = [StaffAccount.model_validate(user) for user in staff.items]
     return StaffAccountPage.of(items, params, staff.total)
+
+
+@admin_router.get(
+    "/users",
+    operation_id="findUserAccounts",
+    summary="Look up accounts of any role",
+    # NOT_AUTHENTICATED; FORBIDDEN_ROLE, ACCOUNT_DISABLED
+    responses=error_responses(HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN),
+)
+def get_user_accounts(
+    db: Annotated[Session, Depends(get_db)],
+    params: Annotated[PageParams, Depends(page_params)],
+    q: Annotated[
+        str,
+        Query(
+            min_length=1,
+            max_length=254,
+            pattern=SEARCH_PATTERN,
+            description="Text the address or username contains, in any case. Not blank.",
+        ),
+    ],
+) -> UserAccountPage:
+    """Accounts of any role, students included, whose address or username contains `q`, with
+    whether the address is verified, so the admin can correct it or send a reset link. Deleted
+    accounts are left out, and the order and paging are the staff list's. Not recorded in the
+    admin audit log.
+    """
+    found = find_accounts(q, params.offset, params.page_size, db)
+    items = [UserAccount.model_validate(user) for user in found.items]
+    return UserAccountPage.of(items, params, found.total)
 
 
 @admin_router.post(
@@ -176,6 +249,80 @@ def _set_active(user_id: UUID, active: bool, admin: User, db: Session) -> StaffA
     account = StaffAccount.model_validate(set_staff_active(admin.id, user_id, active, db))
     db.commit()
     return account
+
+
+@admin_router.patch(
+    "/users/{user_id}",
+    operation_id="updateUser",
+    summary="Correct an account's email or change its content rights",
+    # NOT_AUTHENTICATED; FORBIDDEN_ROLE, ACCOUNT_DISABLED; USER_NOT_FOUND; EMAIL_TAKEN
+    responses=error_responses(
+        HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN, HTTPStatus.NOT_FOUND, HTTPStatus.CONFLICT
+    ),
+)
+def patch_user(
+    user_id: UUID,
+    fields: UpdateUserRequest,
+    admin: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> UserAccount:
+    """Correct the email of a staff or student account, change a staff account's content rights,
+    or both. Returns the account.
+
+    A corrected address counts as verified, so a one-time reset link can be sent to it next.
+    Links already sent to the old address stop working. Content rights take effect on the
+    account's next request.
+
+    403 FORBIDDEN_ROLE for an admin account, or for content rights on a student account; 404
+    USER_NOT_FOUND for an unknown or deleted account; 409 EMAIL_TAKEN if another account has the
+    address; 422 VALIDATION_ERROR for a badly formed address or an empty body. Each change is
+    recorded in the admin audit log, as change_email and change_content_rights; a refused request
+    changes and records nothing.
+    """
+    user = update_user(
+        admin.id, user_id, db, email=fields.email, can_manage_content=fields.can_manage_content
+    )
+    account = UserAccount.model_validate(user)
+    db.commit()
+    return account
+
+
+class ResetLinkSent(BaseModel):
+    """Which email was queued."""
+
+    sent: Literal["reset_password", "set_password"] = Field(
+        description="set_password for an account that has never had a password, else "
+        "reset_password."
+    )
+
+
+@admin_router.post(
+    "/users/{user_id}/reset-link",
+    operation_id="sendResetLink",
+    summary="Email a one-time password reset link",
+    status_code=HTTPStatus.ACCEPTED,
+    # NOT_AUTHENTICATED; FORBIDDEN_ROLE, ACCOUNT_DISABLED; USER_NOT_FOUND
+    responses=error_responses(HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN, HTTPStatus.NOT_FOUND),
+)
+def post_reset_link(
+    user_id: UUID,
+    admin: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> ResetLinkSent:
+    """Queue an email with a one-time password reset link (valid 60 minutes from sending) to the
+    account's current address, e.g. for a student who can't use forgot-password. An account that
+    has never had a password, such as a teacher whose set-password link expired, gets a new
+    set-password link (valid 3 days) instead. A reset email still waiting isn't doubled.
+
+    403 FORBIDDEN_ROLE for an admin account; 404 USER_NOT_FOUND for an unknown or deleted
+    account; 422 VALIDATION_ERROR for a deactivated account, or one with a password and an
+    unverified address: reset links only go to verified addresses, so correct the address first
+    (`PATCH /admin/users/{id}`), which verifies it. Recorded in the admin audit log as
+    send_reset_link; a refused request queues and records nothing.
+    """
+    kind = send_reset_link(admin.id, user_id, db)
+    db.commit()
+    return ResetLinkSent(sent=kind)
 
 
 @admin_router.get(

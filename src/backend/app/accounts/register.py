@@ -1,4 +1,6 @@
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -35,6 +37,9 @@ USERNAME_TAKEN_MESSAGE = "This username is already in use."
 DELETED_USERNAME_PREFIX = "deleted-"
 # and an address at this domain, which is how a deleted account is recognised
 DELETED_EMAIL_DOMAIN = "deleted.invalid"
+INVALID_EMAIL_MESSAGE = "Not a valid email address."
+# SMTP can't deliver to a longer address (RFC 5321)
+MAX_EMAIL_LENGTH = 254
 
 
 def register_account(request: RegisterRequest, db: Session) -> User:
@@ -68,28 +73,20 @@ def insert_user(
     USERNAME_TAKEN if any account (deactivated ones too) has the address or the username in
     any case, including when another request takes either one between the check and the insert.
     """
-    email = email.strip().lower()
-    details = [
-        {"in": "body", "field": field, "message": message}
-        for field, valid, message in (
-            ("email", email_is_valid(email), "Not a valid email address."),
-            (
-                "username",
-                username_is_valid(username),
-                "Must be 3 to 30 characters with no space at either end, and not start with"
-                f" {DELETED_USERNAME_PREFIX!r}.",
-            ),
+    email, details = stored_email(email)
+    if not username_is_valid(username):
+        message = (
+            "Must be 3 to 30 characters with no space at either end, and not start with"
+            f" {DELETED_USERNAME_PREFIX!r}."
         )
-        if not valid
-    ]
+        details.append({"in": "body", "field": "username", "message": message})
     if details:
         raise AppError(ErrorCode.VALIDATION_ERROR, details[0]["message"], details)
     if username_exists(username, db):
         raise AppError(ErrorCode.USERNAME_TAKEN, USERNAME_TAKEN_MESSAGE)
-    if email_exists(email, db):
-        raise AppError(ErrorCode.EMAIL_TAKEN, EMAIL_TAKEN_MESSAGE)
-    try:
-        return db.scalars(
+    refuse_taken_email(email, db)
+    with taken_as_409():  # another request may take the address or username after the checks
+        user = db.scalars(
             insert(User)
             .values(
                 email=email,
@@ -100,14 +97,38 @@ def insert_user(
             )
             .returning(User)
         ).one()
+    return user
+
+
+def stored_email(email: str) -> tuple[str, list[dict[str, str]]]:
+    """The address as it is stored, trimmed and lowercase, and its 422 detail if it is badly
+    formed (none if it isn't)."""
+    address = email.strip().lower()
+    if email_is_valid(address):
+        return address, []
+    return address, [{"in": "body", "field": "email", "message": INVALID_EMAIL_MESSAGE}]
+
+
+def refuse_taken_email(address: str, db: Session) -> None:
+    """409 EMAIL_TAKEN if any account has the address, deactivated ones too."""
+    if email_exists(address, db):
+        raise AppError(ErrorCode.EMAIL_TAKEN, EMAIL_TAKEN_MESSAGE)
+
+
+@contextmanager
+def taken_as_409() -> Iterator[None]:
+    """Turn the unique address or username index refusing a write into 409 EMAIL_TAKEN or
+    USERNAME_TAKEN, the same answer as the check before it gives. Any other constraint is a real
+    error and is raised as it is."""
+    try:
+        yield
     except IntegrityError as err:
-        # another request took the address or username after the checks above
         constraint = violated_constraint(err)
         if constraint == "uq_users_email":
             raise AppError(ErrorCode.EMAIL_TAKEN, EMAIL_TAKEN_MESSAGE) from err
         if constraint == "uq_users_username_lower":
             raise AppError(ErrorCode.USERNAME_TAKEN, USERNAME_TAKEN_MESSAGE) from err
-        raise  # any other constraint is a real error
+        raise
 
 
 class AdminExistsError(Exception):
@@ -163,11 +184,16 @@ def email_exists(email: str, db: Session) -> bool:
 
 
 def email_is_valid(email: str) -> bool:
-    """Checks for properly formatted email. Returns True if email passes regex test.
+    """Checks for properly formatted email of at most 254 characters. Returns True if email passes
+    regex test.
 
     The domain of deleted accounts is refused in any case, so no one can take the address an
     account gets when it is deleted and make that deletion fail.
     """
     pattern = r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"
     match = re.fullmatch(pattern, email)
-    return bool(match) and not email.lower().endswith(f"@{DELETED_EMAIL_DOMAIN}")
+    return (
+        len(email) <= MAX_EMAIL_LENGTH
+        and bool(match)
+        and not email.lower().endswith(f"@{DELETED_EMAIL_DOMAIN}")
+    )

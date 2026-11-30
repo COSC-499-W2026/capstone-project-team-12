@@ -1,6 +1,6 @@
 """Global daily streak tracking using the configured local calendar.
 
-The caller must lock the student before invoking these functions.
+Streak writes require the student row lock. Reporting an expiration acquires it itself.
 The caller owns the database transaction.
 """
 
@@ -12,8 +12,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.errors import AppError, ErrorCode
 from app.models.engagement import PointsLedger, UserLanguageStats, UserStats
 from app.models.enums import Language, PointsSourceType
+from app.services.locks import lock_user
 
 STREAK_MILESTONES = {
     7: 100,
@@ -40,6 +42,26 @@ def visible_streak(stats: UserStats | None, *, today: date | None = None) -> int
     return (
         stats.current_streak_days if stats.last_active_date >= local_day - timedelta(days=1) else 0
     )
+
+
+def get_and_report_streak(student_id: UUID, db: Session, *, today: date) -> tuple[int, int, bool]:
+    """Return the visible and best streaks and report an expiration once."""
+    if lock_user(student_id, db) is None:
+        raise AppError(ErrorCode.NOT_FOUND)
+
+    stats = db.get(UserStats, student_id)
+    if stats is None:
+        return 0, 0, False
+
+    current = visible_streak(stats, today=today)
+    broken = (
+        current == 0
+        and stats.current_streak_days > 0
+        and stats.last_active_date != stats.reported_break_date
+    )
+    if broken:
+        stats.reported_break_date = stats.last_active_date
+    return current, stats.best_streak_days, broken
 
 
 def get_stored_streak(student_id: UUID, db: Session) -> UserStats | None:

@@ -26,7 +26,7 @@ responsible for committing or rolling back the entire operation.
 """
 
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -64,6 +64,12 @@ from app.engagement.leaderboard import (
     get_class_leaderboard,
     view_class_leaderboard,
 )
+from app.engagement.overview import (
+    DailyChallengeProgress,
+    EngagementOverview,
+    TodayChallenges,
+    get_engagement_overview,
+)
 from app.engagement.stats import (
     GameEngagement,
     LanguageEngagementStats,
@@ -77,6 +83,7 @@ from app.engagement.streaks import (
     app_calendar_date,
     award_streak_milestones,
     challenge_expiry,
+    get_and_report_streak,
     get_stored_streak,
     record_active_day,
     visible_streak,
@@ -108,6 +115,10 @@ __all__ = [
     "challenge_expiry",
     "ensure_daily_challenges",
     "get_and_report_streak",
+    "get_engagement_overview",
+    "DailyChallengeProgress",
+    "EngagementOverview",
+    "TodayChallenges",
     "get_stored_streak",
     "list_daily_challenges",
     "visible_streak",
@@ -153,26 +164,6 @@ __all__ = [
     "StudentAnalytics",
     "get_class_student_analytics",
 ]
-
-
-def get_and_report_streak(student_id: UUID, db: Session, *, today: date) -> tuple[int, int, bool]:
-    """Return the visible and best streaks and report an expiration once."""
-    if lock_user(student_id, db) is None:
-        raise AppError(ErrorCode.NOT_FOUND)
-
-    stats = db.get(UserStats, student_id)
-    if stats is None:
-        return 0, 0, False
-
-    current = visible_streak(stats, today=today)
-    broken = (
-        current == 0
-        and stats.current_streak_days > 0
-        and stats.last_active_date != stats.reported_break_date
-    )
-    if broken:
-        stats.reported_break_date = stats.last_active_date
-    return current, stats.best_streak_days, broken
 
 
 @dataclass(frozen=True)

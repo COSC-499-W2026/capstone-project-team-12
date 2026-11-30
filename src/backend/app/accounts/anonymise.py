@@ -13,12 +13,7 @@ from uuid import UUID
 from sqlalchemy import case, delete, update
 from sqlalchemy.orm import Session
 
-from app.accounts.staff import (
-    DELETED_MESSAGE,
-    USER_NOT_FOUND_MESSAGE,
-    deleted_email,
-    is_deleted,
-)
+from app.accounts.staff import deleted_email, lock_account
 from app.accounts.tokens import revoke_refresh_tokens
 from app.engagement.interface import list_staff_classes
 from app.errors import AppError, ErrorCode
@@ -27,7 +22,6 @@ from app.models.accounts import ClassStaffInvitation, User
 from app.models.email import EmailOutbox, EmailToken
 from app.models.enums import AuditAction, ClassStaffRole, InvitationStatus, UserRole
 from app.services import audit
-from app.services.locks import lock_user
 from app.verification.interface import delete_user_photos
 
 
@@ -39,7 +33,7 @@ def anonymise_user(admin_id: UUID, user_id: UUID, typed_username: str, db: Sessi
     The success entry names only the role, since the address and username are what is being
     removed.
     """
-    user = _deletable(lock_user(user_id, db), typed_username, db)
+    user = _deletable(lock_account(user_id, db), typed_username, db)
     user.email = deleted_email(user.id)  # also what marks the account as deleted
     user.username = f"deleted-user-{user.id.hex[:17]}"  # 30 characters, the most allowed
     user.email_verified_at = None
@@ -69,11 +63,7 @@ def anonymise_user(admin_id: UUID, user_id: UUID, typed_username: str, db: Sessi
     )
 
 
-def _deletable(user: User | None, typed_username: str, db: Session) -> User:
-    if user is None:
-        raise AppError(ErrorCode.USER_NOT_FOUND, USER_NOT_FOUND_MESSAGE)
-    if is_deleted(user):
-        raise AppError(ErrorCode.USER_NOT_FOUND, DELETED_MESSAGE)
+def _deletable(user: User, typed_username: str, db: Session) -> User:
     if user.role == UserRole.ADMIN:
         raise AppError(ErrorCode.FORBIDDEN_ROLE, "Admin accounts can't be deleted here.")
     if typed_username != user.username:
