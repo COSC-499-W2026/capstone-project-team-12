@@ -73,6 +73,7 @@ def eligible_location_buildings(
     """The building of each location eligible_location_ids returns, by location ID."""
     if not get_audio_service().has_all_feedback_phrases(language, db):
         return {}
+    # "COM" for "COM 316": room numbers follow ROOM_NUMBER_PATTERN in app.models.content
     building = func.split_part(Location.room_number, " ", 1)
     rows = db.execute(_drawable(language, difficulty, Location.id, building))
     return {location_id: code for location_id, code in rows}

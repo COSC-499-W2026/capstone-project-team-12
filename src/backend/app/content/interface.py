@@ -11,8 +11,8 @@ Content only decides which locations qualify; game does the picking (carry-over,
 uncompleted locations, shuffle exclusions, NOT_ENOUGH_CONTENT).
 
 Eligibility is `DRAWABLE` from app.content.coverage, so the coverage report and the draw cannot
-disagree. Each function reads only the columns it returns, so no `Location` is loaded into the
-caller's session. Every function here only reads: it never commits, rolls back or explicitly
+disagree. Each function selects only the columns it needs, so no `Location` is loaded into
+the caller's session. Every function here only reads: it never commits, rolls back or explicitly
 flushes the caller's session (the automatic flush before a query is fine).
 
 The code is in app.content.eligibility; this module only re-exports it.
