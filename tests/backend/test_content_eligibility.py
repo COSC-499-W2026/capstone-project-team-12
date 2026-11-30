@@ -117,6 +117,7 @@ def test_an_ineligible_location_is_neither_eligible_nor_snapshotted(
 ) -> None:
     location_id = INELIGIBLE[case](drawable_clue, make_location)
     assert location_id not in eligible_location_ids(*FR_2, db)
+    assert location_id not in eligible_location_buildings(*FR_2, db)
     with pytest.raises(LocationNotEligibleError):
         location_snapshot(location_id, *FR_2, db)
 
@@ -135,6 +136,7 @@ def test_a_language_missing_a_feedback_phrase_has_no_eligible_locations(
         )
     )
     assert eligible_location_ids(Language.KO, difficulty, db) == frozenset()
+    assert eligible_location_buildings(Language.KO, difficulty, db) == {}
     assert japanese in eligible_location_ids(Language.JA, difficulty, db)
 
 
@@ -254,6 +256,7 @@ def test_content_lookups_never_commit_flush_roll_back_or_load_a_location(
     transaction_calls.clear()  # the factories flushed what they made
 
     assert location_id in eligible_location_ids(*FR_2, db)
+    assert location_id in eligible_location_buildings(*FR_2, db)
     assert is_location_active(location_id, db)
     location_snapshot(location_id, *FR_2, db)
 
