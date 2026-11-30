@@ -20,8 +20,16 @@ from app.accounts.class_staff import (
     list_invitations,
     remove_assistant,
 )
+from app.accounts.email_links import (
+    request_password_reset,
+    request_verification_email,
+    reset_password,
+    set_password,
+    verify_email,
+)
 from app.accounts.export import UserExport, export_user
 from app.accounts.profile import get_profile_classes
+from app.accounts.register import AdminExistsError, create_first_admin, email_is_valid
 from app.accounts.staff import create_teacher, list_staff_accounts, set_staff_active
 from app.accounts.tokens import revoke_refresh_tokens
 from app.config import get_settings
@@ -55,6 +63,14 @@ __all__ = [
     "export_user",
     "UserExport",
     "anonymise_user",
+    "verify_email",
+    "request_verification_email",
+    "request_password_reset",
+    "reset_password",
+    "set_password",
+    "email_is_valid",
+    "create_first_admin",
+    "AdminExistsError",
 ]
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
