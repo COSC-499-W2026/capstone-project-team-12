@@ -85,6 +85,8 @@ def test_an_email_or_username_taken_after_the_check_is_still_409(
         ({"email": "not-an-email"}, "email"),
         # the address a deleted account gets, so taking it first would make that deletion fail
         ({"email": f"deleted-{uuid4().hex}@Deleted.Invalid"}, "email"),
+        # 255 characters, one past what SMTP can deliver to
+        ({"email": "a" * 243 + "@example.com"}, "email"),
         ({"username": "ab"}, "username"),
         ({"username": "x" * 31}, "username"),
         ({"username": " padded "}, "username"),

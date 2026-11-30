@@ -1,11 +1,12 @@
-"""Staff (teacher) accounts as admins manage them through the admin API: creating, listing,
-deactivating and reactivating.
+"""Accounts as admins manage them through the admin API: creating, listing, deactivating and
+reactivating staff (teacher) accounts, changing their content rights, and correcting the email
+of a staff or student account.
 
 To create one, the admin gives the address, the username and whether the teacher has content
 rights; the teacher then chooses a password from the emailed set-password link (valid 3 days),
 so the account has no password until then. The list holds staff and admin accounts, but not
-deleted ones. Only staff accounts can be deactivated or reactivated; admin and student accounts
-are refused.
+deleted ones. Only staff accounts can be deactivated or reactivated, or have content rights;
+admin accounts can't be changed here at all.
 
 Nothing here commits: the route commits each change and its audit entry together, and a
 refused request rolls back with nothing written. Reading the list writes nothing.
@@ -17,10 +18,17 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
 
-from app.accounts.register import DELETED_EMAIL_DOMAIN, insert_user
+from app.accounts.register import (
+    DELETED_EMAIL_DOMAIN,
+    insert_user,
+    refuse_taken_email,
+    stored_email,
+    taken_as_409,
+)
 from app.accounts.tokens import revoke_refresh_tokens
 from app.errors import AppError, ErrorCode
 from app.models.accounts import User
+from app.models.email import TOKEN_KINDS
 from app.models.enums import AuditAction, EmailKind, UserRole
 from app.services import audit
 from app.services.email import EmailService
@@ -29,6 +37,8 @@ from app.services.locks import lock_user
 USER_NOT_FOUND_MESSAGE = "No account has this id."
 DELETED_MESSAGE = "This account was deleted."
 ONLY_STAFF_MESSAGE = "Only staff accounts can be deactivated or reactivated."
+ADMIN_ACCOUNT_MESSAGE = "Admin accounts can't be changed through the admin API."
+CONTENT_RIGHTS_MESSAGE = "Only staff accounts have content rights."
 
 
 def deleted_email(user_id: UUID) -> str:
@@ -41,6 +51,20 @@ def deleted_email(user_id: UUID) -> str:
 def is_deleted(user: User) -> bool:
     """Whether the account was deleted, which can't be undone or repeated."""
     return user.email == deleted_email(user.id)
+
+
+def lock_account(user_id: UUID, db: Session) -> User:
+    """Lock the account an admin changes (lock_user) and return it.
+
+    404 USER_NOT_FOUND for an unknown or deleted account: changing a deleted one would undo part
+    of the deletion.
+    """
+    user = lock_user(user_id, db)
+    if user is None:
+        raise AppError(ErrorCode.USER_NOT_FOUND, USER_NOT_FOUND_MESSAGE)
+    if is_deleted(user):
+        raise AppError(ErrorCode.USER_NOT_FOUND, DELETED_MESSAGE)
+    return user
 
 
 def create_teacher(
@@ -125,12 +149,7 @@ def set_staff_active(admin_id: UUID, user_id: UUID, active: bool, db: Session) -
     404 USER_NOT_FOUND for an unknown or deleted account, 403 FORBIDDEN_ROLE for an admin or
     student account; either records nothing, since nothing changed.
     """
-    user = lock_user(user_id, db)
-    if user is None:
-        raise AppError(ErrorCode.USER_NOT_FOUND, USER_NOT_FOUND_MESSAGE)
-    # reactivating a deleted account would undo part of the deletion
-    if is_deleted(user):
-        raise AppError(ErrorCode.USER_NOT_FOUND, DELETED_MESSAGE)
+    user = lock_account(user_id, db)
     if user.role != UserRole.STAFF:
         # admin accounts are managed with the command-line tool; students are not staff
         raise AppError(ErrorCode.FORBIDDEN_ROLE, ONLY_STAFF_MESSAGE)
@@ -149,3 +168,75 @@ def set_staff_active(admin_id: UUID, user_id: UUID, active: bool, db: Session) -
         details={"was_active": was_active},
     )
     return user
+
+
+def update_user(
+    admin_id: UUID,
+    user_id: UUID,
+    db: Session,
+    *,
+    email: str | None = None,
+    can_manage_content: bool | None = None,
+) -> User:
+    """Correct the account's email, change its content rights, or both, and record each change in
+    the audit log (change_email, change_content_rights) with the account as the target. None
+    leaves a field as it is. Repeating a change is allowed and recorded again.
+
+    The address is stored lowercase and counts as verified, since the admin has checked who the
+    user is (spec, Forgotten password); links already sent to the old address stop working.
+    Content rights take effect on the account's next request, as get_current_user reads them.
+
+    404 USER_NOT_FOUND for an unknown or deleted account; 403 FORBIDDEN_ROLE for an admin account,
+    or for content rights on a student account; 422 VALIDATION_ERROR for a badly formed address;
+    409 EMAIL_TAKEN if another account has it. Every check comes before the first write, so a
+    refused request changes and records nothing.
+    """
+    user = lock_account(user_id, db)
+    if user.role == UserRole.ADMIN:
+        # admin accounts are managed with the command-line tool
+        raise AppError(ErrorCode.FORBIDDEN_ROLE, ADMIN_ACCOUNT_MESSAGE)
+    if can_manage_content is not None and user.role != UserRole.STAFF:
+        raise AppError(ErrorCode.FORBIDDEN_ROLE, CONTENT_RIGHTS_MESSAGE)
+    if email is not None:
+        _correct_email(admin_id, user, email, db)
+    if can_manage_content is not None:
+        had_content_rights = user.can_manage_content
+        user.can_manage_content = can_manage_content
+        audit.record(
+            admin_id,
+            AuditAction.CHANGE_CONTENT_RIGHTS,
+            db,
+            target_user_id=user.id,
+            details={
+                "can_manage_content": can_manage_content,
+                "had_content_rights": had_content_rights,
+            },
+        )
+    db.flush()
+    return user
+
+
+def _correct_email(admin_id: UUID, user: User, email: str, db: Session) -> None:
+    address, details = stored_email(email)
+    if details:
+        raise AppError(ErrorCode.VALIDATION_ERROR, details[0]["message"], details)
+    was_verified = user.email_verified_at is not None
+    address_changed = address != user.email
+    if address_changed:
+        refuse_taken_email(address, db)
+        user.email = address
+        with taken_as_409():  # another request may take the address after the check above
+            db.flush()
+        # the old address may be someone else's, so links sent there stop working
+        for kind in TOKEN_KINDS:
+            EmailService.invalidate_user_tokens(user.id, kind, db)
+    if address_changed or not was_verified:
+        user.email_verified_at = func.now()
+    # whether it changed, not the addresses: they would outlive the account being anonymised
+    audit.record(
+        admin_id,
+        AuditAction.CHANGE_EMAIL,
+        db,
+        target_user_id=user.id,
+        details={"address_changed": address_changed, "was_verified": was_verified},
+    )
