@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field, PositiveInt, model_validator
 from sqlalchemy.orm import Session
 
-from app.accounts.interface import get_current_user, require_player
+from app.accounts.interface import require_player
 from app.api.v1.game_actions import play
 from app.api.v1.game_responses import (
     CurrentLocationResponse,
@@ -65,7 +65,7 @@ class StartGameResponse(BaseModel):
 )
 def start_new_game(
     request: StartGameRequest,
-    user: Annotated[User, Depends(get_current_user)],
+    user: Annotated[User, Depends(require_player)],
     db: Annotated[Session, Depends(get_db)],
 ) -> StartGameResponse:
     """Start a class game (`class_id`) or a Practice game (`language`).
