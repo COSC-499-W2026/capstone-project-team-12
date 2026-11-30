@@ -5,8 +5,9 @@ first, then add it here.
 
 The sign photo (A10; spec Stage 2): `game.photo` calls these and owns the order, the locks and
 which result counts; verification never imports game. `read_photo` and `prepare_photo` check and
-re-encode the upload (`images`); `find_replay`, `reserve_attempt` and `discard` keep its attempt
-record (`attempts`, which says what each one expects locked).
+re-encode the upload (`images`); `find_replay`, `reserve_attempt`, `record_result`,
+`save_response` and `discard` keep its attempt record (`attempts`, which says what each one
+expects locked); `read_sign` reads it by OCR, outside any transaction (`verify`).
 
 delete_user_photos: deleting (anonymising) an account deletes the user's photos with the same
 deletion the purge-media job uses for old photos. Not implemented yet; see the function.
@@ -16,18 +17,32 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.verification.attempts import PendingAttempt, discard, find_replay, reserve_attempt
+from app.verification.attempts import (
+    PendingAttempt,
+    discard,
+    find_replay,
+    record_result,
+    reserve_attempt,
+    save_response,
+)
 from app.verification.images import PreparedPhoto, prepare_photo, read_photo
+from app.verification.matching import Decision, SignReading
+from app.verification.verify import read_sign
 
 __all__ = [
+    "Decision",
     "PendingAttempt",
     "PreparedPhoto",
+    "SignReading",
     "delete_user_photos",
     "discard",
     "find_replay",
     "prepare_photo",
     "read_photo",
+    "read_sign",
+    "record_result",
     "reserve_attempt",
+    "save_response",
 ]
 
 

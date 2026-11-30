@@ -1,6 +1,7 @@
 """The phases of a photo upload in game (A10 plan 3.3; spec Stage 2, "Retries and concurrency"):
-`begin_photo` replays a key or reserves an attempt, `release_photo` gives back an attempt that
-got no result. Counting a result is tested through finish_photo_location in test_photo_game.py.
+`begin_photo` replays a key or reserves an attempt, `finish_photo` counts the OCR result and
+stores the response, `release_photo` gives back an attempt that got no result. Counting itself
+is tested through finish_photo_location in test_photo_game.py.
 """
 
 import io
@@ -15,13 +16,25 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from verification_fixtures import AN_HOUR_AGO, DONE, KEY, NOW, MakeAttempt, jpeg, refused
 
-from app.errors import ErrorCode
-from app.game.interface import PhotoReplay, PhotoUpload, begin_photo, release_photo
+from app.errors import AppError, ErrorCode
+from app.game.control import quit_game
+from app.game.interface import (
+    PhotoOutcome,
+    PhotoReplay,
+    PhotoUpload,
+    begin_photo,
+    finish_photo,
+    release_photo,
+)
+from app.game.shuffle import shuffle_game
 from app.models.accounts import User
-from app.models.enums import SessionEndReason, SessionState
+from app.models.enums import FeedbackCode, PhotoResult, SessionEndReason, SessionState
 from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
+from app.verification.matching import Candidate, Decision, SignReading
 
+MATCH = SignReading(Decision(PhotoResult.MATCH, Candidate("SCI333", 0.92)), "SCI 333", 3600)
+MISS = SignReading(Decision(PhotoResult.NO_MATCH, None), "", 900)
 COMPLETED = {"state": SessionState.COMPLETED, "completed_at": AN_HOUR_AGO}
 ENDED = {
     "paused": {"state": SessionState.PAUSED, "paused_at": AN_HOUR_AGO},
@@ -51,6 +64,19 @@ def begin(game: GameSession, db: Session, key: str | None = None) -> PhotoUpload
     upload = begin_photo(game.student_id, game.id, io.BytesIO(jpeg()), key, db)
     assert isinstance(upload, PhotoUpload)
     return upload
+
+
+def finish(
+    game: GameSession, upload: PhotoUpload, db: Session, reading: SignReading = MATCH
+) -> tuple[dict[str, Any], PhotoOutcome]:
+    """The response body and the outcome it was built from."""
+    seen: list[PhotoOutcome] = []
+
+    def respond(outcome: PhotoOutcome) -> dict[str, Any]:
+        seen.append(outcome)
+        return {"result": outcome.result, "feedback": [phrase.code for phrase in outcome.feedback]}
+
+    return finish_photo(game.student_id, game.id, upload, reading, respond, db), seen[0]
 
 
 def store_result(game: GameSession, make_photo_attempt: MakeAttempt, db: Session) -> dict[str, Any]:
@@ -165,4 +191,95 @@ def test_a_released_attempt_frees_its_number_and_key_and_no_phase_commits(
 
     first, second = (db.get_one(PhotoAttempt, sent.pending.id) for sent in (upload, again))
     assert (first.status, second.status, second.attempt_no) == ("error", "processing", 1)
+    finish(game, again, db)
+    # an attempt its run already finished is left as it is
+    release_photo(again, db)
+    assert second.status == "done"
     assert not {"commit", "rollback"} & set(transaction_calls)
+
+
+def test_a_result_is_written_to_its_attempt_counted_and_its_response_stored(
+    db: Session, verifying_game: Callable[..., GameSession], statements: list[str]
+) -> None:
+    game = verifying_game()
+    upload = begin(game, db, KEY)
+    statements.clear()
+
+    body, outcome = finish(game, upload, db)
+
+    locks = ("users", "game_sessions", "session_locations", "photo_attempts")
+    assert locked_in_order(statements, locks)
+    attempt = db.get_one(PhotoAttempt, upload.pending.id)
+    assert (attempt.status, attempt.result) == ("done", PhotoResult.MATCH)
+    assert attempt.response_json == body == {"result": "match", "feedback": ["VERIFY_SUCCESS"]}
+    assert (outcome.progress.attempts_used, outcome.summary, game.total_score) == (1, None, 100)
+    assert outcome.feedback[0].audio_url
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (2, 0, MISS, [FeedbackCode.VERIFY_NO_MATCH]),
+        # the last attempt: its phrase alone
+        (2, 5, MISS, [FeedbackCode.VERIFY_EXHAUSTED]),
+        (1, 0, MATCH, [FeedbackCode.VERIFY_SUCCESS, FeedbackCode.SESSION_COMPLETE]),
+        (1, 5, MISS, [FeedbackCode.VERIFY_EXHAUSTED, FeedbackCode.SESSION_COMPLETE]),
+    ],
+    ids=["miss", "last-attempt", "last-location", "last-attempt-and-location"],
+)
+def test_the_feedback_phrases_and_the_summary_follow_the_result(
+    db: Session, verifying_game: Callable[..., GameSession], case: tuple[Any, ...]
+) -> None:
+    locations, attempts_used, reading, codes = case
+    game = verifying_game(locations, attempts_used)
+
+    _, outcome = finish(game, begin(game, db), db, reading)
+
+    assert [phrase.code for phrase in outcome.feedback] == codes
+    ended = game.state == SessionState.COMPLETED
+    assert (ended, outcome.summary is not None) == (locations == 1, locations == 1)
+
+
+def shuffled(game: GameSession, _upload: PhotoUpload, db: Session) -> None:
+    shuffle_game(game.student_id, game.id, 0, db)
+
+
+def past_timeout(_game: GameSession, upload: PhotoUpload, db: Session) -> None:
+    db.get_one(PhotoAttempt, upload.pending.id).created_at -= timedelta(hours=1)
+    db.flush()
+
+
+def ended(game: GameSession, _upload: PhotoUpload, db: Session) -> None:
+    quit_game(game.student_id, game.id, db)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (shuffled, ErrorCode.STATE_CHANGED, None),
+        (past_timeout, ErrorCode.OCR_BUSY, {"Retry-After": "5"}),
+        (ended, ErrorCode.SESSION_NOT_ACTIVE, None),
+    ],
+    ids=["shuffled", "past-timeout", "game-ended"],
+)
+def test_a_result_the_game_cant_take_is_refused_and_counts_nothing(
+    db: Session, verifying_game: Callable[..., GameSession], case: tuple[Any, ...]
+) -> None:
+    # `meanwhile` happens while OCR reads the photo
+    meanwhile, code, headers = case
+    game = verifying_game()
+    upload = begin(game, db, KEY)
+    meanwhile(game, upload, db)
+
+    # as the route does: phase 2 rolled back on the refusal, then the attempt released
+    phase_2 = db.begin_nested()
+    with pytest.raises(AppError) as error:
+        finish(game, upload, db)
+    phase_2.rollback()
+    release_photo(upload, db)
+
+    assert (error.value.code, error.value.headers) == (code, headers)
+    photographed = db.get_one(SessionLocation, upload.location_id)
+    attempt = db.get_one(PhotoAttempt, upload.pending.id)
+    assert (photographed.attempts_used, game.total_score) == (0, 0)
+    assert (attempt.status, attempt.response_json) == ("error", None)
