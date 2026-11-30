@@ -310,6 +310,7 @@ def test_a_refused_file_uses_no_attempt(
     verifying_game: Callable[..., GameSession],
     ocr_reads: Callable[..., list[int]],
     assert_error: Callable[[Response, int, ErrorCode], None],
+    transaction_calls: list[str],
     data: bytes,
     status: int,
     code: ErrorCode,
@@ -324,7 +325,9 @@ def test_a_refused_file_uses_no_attempt(
     assert location(game, 1, db).attempts_used == 0
     assert attempts_of(location(game, 1, db), db) == []
     assert game.last_activity_at == AN_HOUR_AGO  # rolled back: not a game action
+    commits = transaction_calls.count("commit")
     assert upload(game, key=KEY).json()["attempt"] == 1  # the key can be sent again
+    assert transaction_calls.count("commit") - commits == 2
 
 
 # All 409, checked before the file (without a key), so a GIF gets them too. The 6th attempt fails
@@ -503,6 +506,7 @@ def test_a_server_error_releases_the_attempt(
     verifying_game: Callable[..., GameSession],
     ocr_reads: Callable[..., list[int]],
     monkeypatch: pytest.MonkeyPatch,
+    transaction_calls: list[str],
     module: object,
     step: str,
 ) -> None:
@@ -519,4 +523,6 @@ def test_a_server_error_releases_the_attempt(
     assert [attempt.status for attempt in attempts_of(row, db)] == [PhotoAttemptStatus.ERROR]
     monkeypatch.undo()
     ocr_reads(("SCI 333", 0.92))
+    commits = transaction_calls.count("commit")  # still counted: the listener isn't a monkeypatch
     assert upload(game, key=KEY).json()["attempt"] == 1  # the key can be sent again
+    assert transaction_calls.count("commit") - commits == 2
