@@ -445,19 +445,20 @@ def test_a_server_error_releases_the_attempt(
 
 
 def test_an_admin_photo_is_refused_before_ocr(
+    db: Session,
     upload: Callable[..., Response],
     verifying_game: Callable[..., GameSession],
     ocr_reads: Callable[..., list[int]],
-    make_user: Callable[..., User],
     assert_error: Callable[[Response, int, ErrorCode], None],
 ) -> None:
     game = verifying_game()
+    # the game's own student, so only the role check can refuse it before OCR
+    student = db.get_one(User, game.student_id)
+    student.role = UserRole.ADMIN
+    db.commit()
     reads = ocr_reads(("SCI 333", 0.92))
 
-    assert_error(
-        upload(game, user=make_user(role=UserRole.ADMIN)),
-        HTTPStatus.FORBIDDEN,
-        ErrorCode.FORBIDDEN_ROLE,
-    )
+    assert_error(upload(game), HTTPStatus.FORBIDDEN, ErrorCode.FORBIDDEN_ROLE)
 
-    assert reads == []
+    row = location(game, 1, db)
+    assert (reads, row.attempts_used, attempts_of(row, db)) == ([], 0, [])

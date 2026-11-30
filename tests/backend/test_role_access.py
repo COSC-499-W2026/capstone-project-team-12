@@ -1,12 +1,15 @@
-"""The auth dependencies (A4, #71), through a small app that uses each one on a route."""
+"""The auth dependencies (A4, #71), through a small app that uses each one on a route, and
+the `require_player` guard on the game routes (#450)."""
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 from typing import Annotated, Any
 from uuid import uuid4
 
 import pytest
 from fastapi import APIRouter, Depends, FastAPI
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from jwt import encode
@@ -17,7 +20,11 @@ from app.accounts.interface import (
     get_current_user,
     require_admin,
     require_class_role,
+    require_player,
 )
+from app.api.v1.clue_plays import clue_plays_router
+from app.api.v1.games import games_router
+from app.api.v1.verification import verification_router
 from app.config import get_settings
 from app.db import get_db
 from app.errors import ErrorCode, add_error_handlers
@@ -194,3 +201,40 @@ def test_admin_only(
     # Proposal Test Case 2 (non-admin part): the admin router puts this dependency on every
     # admin route, deleting an account included
     assert post("/admin", make_user(role=role)).status_code == status
+
+
+def depends_on(route: APIRoute, guard: Callable[..., Any]) -> bool:
+    pending = [route.dependant]
+    while pending:
+        dependant = pending.pop()
+        if dependant.call is guard:
+            return True
+        pending.extend(dependant.dependencies)
+    return False
+
+
+def test_every_game_route_refuses_admins() -> None:
+    # play() doesn't check the role, so a game route without require_player would let admins play
+    routers = [games_router, verification_router, clue_plays_router]
+    routes = [route for router in routers for route in router.routes if isinstance(route, APIRoute)]
+
+    assert routes
+    assert [route.path for route in routes if not depends_on(route, require_player)] == []
+
+
+@pytest.mark.parametrize(
+    "path, body",
+    [("", {}), ("/not-a-uuid/pause", None)],
+    ids=["start with an empty body", "game id not a uuid"],
+)
+def test_an_admin_gets_403_before_the_request_is_validated(
+    client: TestClient,
+    auth_headers: Callable[[User], dict[str, str]],
+    admin: User,
+    assert_error: Callable[..., None],
+    path: str,
+    body: dict[str, Any] | None,
+) -> None:
+    response = client.post(f"/api/v1/games{path}", json=body, headers=auth_headers(admin))
+
+    assert_error(response, HTTPStatus.FORBIDDEN, ErrorCode.FORBIDDEN_ROLE)
