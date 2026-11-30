@@ -46,15 +46,18 @@ def draw_locations(
     """
     count = get_settings().locations_per_game
     buildings = content.eligible_location_buildings(language, difficulty, db)
+    if len(buildings) < count:
+        raise _not_enough_content()
     unplayed = _carried_over(student_id, class_id, language, difficulty, db) if carry_over else []
     carried = [location_id for location_id in unplayed if location_id in buildings]
     completed = _completed(student_id, language, difficulty, db)
     eligible = set(buildings)
     if difficulty == Difficulty.BASIC:
         eligible = _one_building(buildings, carried, completed, count)
+        if not eligible:
+            raise _not_enough_content()
+        # carried-over locations outside the game's building are dropped and redrawn
         carried = [location_id for location_id in carried if location_id in eligible]
-    if len(eligible) < count:
-        raise _not_enough_content()
     return _pick(
         count=count,
         first=carried,
