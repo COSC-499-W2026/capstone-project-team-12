@@ -11,10 +11,10 @@ This week, we decided to focus on merging the PRs left open in week 11, with the
 Only PRs merged into `origin/main` between Nov 23 and Nov 29 count as merged. Sizes are the diff each merge added to main. Details are in each person's individual log.
 
 - **Mia** focused on the repeated-code refactors (#400, #354), recording clue plays (#436) and storing when a game ended (#348).
-  - *Merged:* 9 PRs, 69 files, +1,041/-568: #401, #402, #403, #404, #442, #446, #465, #470 and #471.
-  - *Not merged yet:* Basic games in one building (#433, #434), and the #348 follow-ups (the end time in the account export, and resets counted by end time).
+  - *Merged:* 9 PRs, 69 files, +1,041/-568: #401, #402, #403, #404, #442, #446, #465, #470 and #471. See `logs/MiaKuang/week-12.md`.
+  - *Not merged yet:* Basic games in one building (#474 / #475, issues #433, #434), the #348 follow-ups (the end time in the account export, and resets counted by end time), and require_player on game routes (#480, issue #450).
 - **Eddy** focused on the request-body limit and the two-phase photo upload with Idempotency-Key replays (A10).
-  - *Merged:* 8 PRs, 45 files, +3,213/-293: #296, #304, #487, #488, #490, #491, #510 and #492. #487 and #488 were stacked under #490 and reached main in #490's merge. See `logs/EddyTian/week-12.md`.
+  - *Merged:* 8 PRs, 43 files, +3,197/-277: #296, #304, #487, #488, #490, #491, #510 and #492. #487 and #488 were stacked under #490 and reached main in #490's merge. See #514.
   - *Not merged yet:* the A10 OCR queue, removing the old one-call photo steps, the photo race tests and two A18 branches.
 - **Fabiha** focused on the class join and class management follow-ups (A5, A6, A17), the last achievements and personal statistics (A12), and clue-play reporting (A16).
   - *Merged:* 19 PRs, 77 files, +2,573/-564: #418, #419, #421, #422, #423, #424, #425, #426, #428, #429, #430, #432, #447, #448, #501, #466, #467, #502 and #503. See `logs/FabihaAfifa/week-12.md`.
@@ -30,7 +30,7 @@ We considered two other workload distributions. Kaedyn's last A27 PRs could have
 Based on the merged PRs on main, we met most of the goal. 53 PRs were merged: 19 by Fabiha, 17 by Kaedyn, 9 by Mia and 8 by Eddy.
 
 - **Met:** every PR listed as open in week 11 is merged. A21, A26 and A27 are on main, so Kaedyn met the Nov 29 deadline from week 11, and no work moves to the rest of the team. Clue plays are counted per location (#442) and reported to teachers (#447, #448, #501). A photo upload no longer holds a database lock during OCR, and a repeated upload returns its first result (#492).
-- **Not met:** Basic games in one building (#433, #434) is not merged. We did not merge early in the week: 22 of the 53 PRs merged on Nov 29, the last day.
+- **Not met:** Basic games in one building (#474 / #475, issues #433, #434) is not merged. We did not merge early in the week: 22 of the 53 PRs merged on Nov 29, the last day.
 - **Challenges:** the stacks were long and depended on each other, so most of them merged in one evening. Fabiha's CI run on #466 failed once because the self-hosted runner's PostgreSQL ran out of disk space.
 - **Plan for next week:** merge the open branches above early in the week, then the work in Next week.
 - **Limitation:** the open lists come from branches that are not on main, so a branch that was dropped without a PR could appear in them. The PR count also weighs a 3-line fix (#466) the same as a 496-line feature (#460).
@@ -57,7 +57,9 @@ We updated the DFDs this week, based on main as of Nov 25. The main change was c
   - Four flows that weren't attached to a shape are now connected (1.0 flows 11 and 58, 2.0 flows 13 and 35), and four verb labels became nouns.
   - 1.0 Manage accounts: **Updated** (change password, #325: the new hash, revoked tokens and links, the refresh cookie and its errors, and a D2 copy for cancelled reset emails).
   - 5.0 Manage content: 5.4 is renamed "Import content in bulk".
-  - 2.0, 3.0 and 4.0: only the title, label and loose-flow fixes above.
+  - 2.0 Run game sessions: **Updated** (added 2.9 Record clue plays).
+  - 4.0 Manage classes & engagement: flow 38 changed from "Location names" to "Room labels (class owners only)".
+  - 3.0 Verify sign photos: only the title, label and loose-flow fixes above.
 - **Same names everywhere:** D3 is "Classes & TAs" and D4 is "Content & Audio Reports" on every level.
 
 ![DFD Level 0](img/dfd_level0_context.png)
@@ -84,7 +86,7 @@ We updated the system architecture diagram this week.
 
 - **Media storage:** "Media volume (D8)" is now "Media storage (D8, Docker volume)", matching the DFDs.
 - **Links:** each component box now opens its Level 2 diagram under the new process name, for example "→ DFD L2: 1.0 Manage accounts".
-- **Still to do:** the Routers line still reads "auth · me · games · classes · teacher · content · media · admin". On main, there are also the verification, clue plays and invitations routers, and the `/teacher` routes live in `classes.py`. The request-body limit (#296) and the `create-admin` command (#504) aren't drawn yet.
+- **Still to do:** `ended_at`, the request-body limit (#296) and the `create-admin` command (#504) aren't drawn yet.
 - **Alternative dependencies:** in the first version of #491 and #492, the photo route called game's and verification's building blocks itself. We dropped it in review because game owns the photo flow (#464), so the route now calls only the phases through the interfaces.
 
 ## Collaboration process
@@ -95,5 +97,5 @@ We changed one small thing: the PR template now lists `refactor:` and `style:` t
 
 We will:
 
-- **Merge** Basic games in one building (#433, #434), the #348 follow-ups, the A10 OCR queue and the A18 branches early in the week, before the M1 submission on Dec 6.
-- **Update** the diagrams for the code merged after Nov 25: clue plays, room labels, photo attempts, `ended_at` and the Routers line.
+- **Merge** Basic games in one building (#474 / #475, issues #433, #434), the #348 follow-ups, require_player on game routes (#480, issue #450), the A10 OCR queue and the A18 branches early in the week, before the M1 submission on Dec 6.
+- **Update** the diagrams for `ended_at`, the request-body limit and `create-admin`.
