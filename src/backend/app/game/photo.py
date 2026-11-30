@@ -116,37 +116,50 @@ def begin_photo(
     """Phase 1 of a photo upload: the replay of `key`, or the reserved attempt of a new photo.
 
     With a key, the game is locked in any state and the key is looked up before any state check
-    (spec Stage 2), so an upload is replayed even after its location or game finished; the file
-    is checked first, since the lookup needs its SHA-256. A replay changes nothing.
+    (spec Stage 2), so an upload is replayed even after its location or game finished. A replay
+    changes nothing.
 
     A new upload is a game action: checked as in `lock_photo_location`, then the photo is
     re-encoded and saved and its attempt reserved (`processing`). The caller has checked the
     key's format. Errors: those of `lock_photo_location`, `read_photo` (413, 415),
     `find_replay` and `reserve_attempt` (422, 409). Flushed; doesn't commit.
+
+    The file is read and hashed before any lock, so no lock waits on the upload, but a refused
+    file is raised where it is checked: with a key, after the game lookup and before the key's
+    (which needs the SHA-256); without one, after the state checks (the spec's order).
     """
-    checked = None
+    read = _read(photo)
     if key is not None:
         lock_user(student_id, db)
         lock_game(student_id, game_id, db)
-        checked = _read(photo)
-        replayed = find_replay(game_id, key, checked[1], db)
+        replayed = find_replay(game_id, key, _checked(read)[1], db)
         if replayed is not None:
             # stored with the result; only the purge job (not built yet) would clear it
             if replayed.response_json is None:  # pragma: no cover
                 raise RuntimeError("A finished photo attempt has no stored response")
             return PhotoReplay(replayed.response_json)
     location = lock_photo_location(student_id, game_id, db)
-    data, sha = checked or _read(photo)
+    data, sha = _checked(read)
     prepared = prepare_photo(data)
     pending = reserve_attempt(location, key, sha, prepared, db)
     answers = tuple(location.accepted_answers_snapshot)
     return PhotoUpload(pending, location.id, answers, prepared)
 
 
-def _read(photo: IO[bytes]) -> tuple[bytes, str]:
-    """The checked file (`read_photo`) and its SHA-256, as hex."""
-    data = read_photo(photo)
+def _read(photo: IO[bytes]) -> tuple[bytes, str] | AppError:
+    """The checked file (`read_photo`) and its SHA-256 as hex, or the error that refused it."""
+    try:
+        data = read_photo(photo)
+    except AppError as refused:
+        return refused
     return data, sha256(data).hexdigest()
+
+
+def _checked(read: tuple[bytes, str] | AppError) -> tuple[bytes, str]:
+    """The file and its SHA-256 from `_read`, or its refusal raised."""
+    if isinstance(read, AppError):
+        raise read
+    return read
 
 
 def release_photo(upload: PhotoUpload, db: Session) -> None:

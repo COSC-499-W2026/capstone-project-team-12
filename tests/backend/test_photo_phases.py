@@ -60,6 +60,19 @@ def locked_in_order(statements: list[str], tables: tuple[str, ...]) -> bool:
     return first == sorted(first)
 
 
+class LockCountingPhoto(io.BytesIO):
+    """jpeg(), noting how many locks the statements had taken each time it is read."""
+
+    def __init__(self, statements: list[str]) -> None:
+        super().__init__(jpeg())
+        self.statements = statements
+        self.locks_at_read: list[int] = []
+
+    def read(self, size: int | None = -1) -> bytes:
+        self.locks_at_read.append(sum(" FOR " in s for s in self.statements))
+        return super().read(size)
+
+
 def begin(game: GameSession, db: Session, key: str | None = None) -> PhotoUpload:
     upload = begin_photo(game.student_id, game.id, io.BytesIO(jpeg()), key, db)
     assert isinstance(upload, PhotoUpload)
@@ -95,9 +108,13 @@ def test_a_new_upload_locks_in_order_and_reserves_the_next_attempt(
 ) -> None:
     game = verifying_game(attempts_used=2)
     statements.clear()
+    photo = LockCountingPhoto(statements)
 
-    upload = begin(game, db, key)
+    upload = begin_photo(game.student_id, game.id, photo, key, db)
 
+    assert isinstance(upload, PhotoUpload)
+    # read (once) before any lock, so no lock waits on the upload
+    assert photo.locks_at_read == [0]
     # with a key, find_replay may lock an attempt before the location (see verification)
     assert locked_in_order(statements, ("users", "game_sessions", "session_locations"))
     attempt = db.get_one(PhotoAttempt, upload.pending.id)
@@ -152,7 +169,7 @@ def test_a_new_upload_is_refused_unless_the_game_is_active_and_writes_no_attempt
     ],
     ids=["key-file-first", "no-key-game-first"],
 )
-def test_with_a_key_the_file_is_checked_before_the_game(
+def test_with_a_key_a_refused_file_is_raised_before_the_game_state_is_checked(
     db: Session, verifying_game: Callable[..., GameSession], key: str | None, code: ErrorCode
 ) -> None:
     game = verifying_game(**COMPLETED)
@@ -161,18 +178,28 @@ def test_with_a_key_the_file_is_checked_before_the_game(
     assert refused(lambda: begin_photo(game.student_id, game.id, sent, key, db)) == code
 
 
-@pytest.mark.parametrize("key", [None, KEY], ids=["no-key", "key"])
+@pytest.mark.parametrize(
+    ("photo", "key"),
+    [
+        (jpeg(), None),
+        (jpeg(), KEY),
+        # the game is looked up before the file's refusal is raised
+        (b"not a photo", KEY),
+    ],
+    ids=["no-key", "key", "key-refused-file"],
+)
 def test_another_students_game_is_not_found_even_with_its_key_and_file(
     db: Session,
     verifying_game: Callable[..., GameSession],
     make_photo_attempt: MakeAttempt,
     make_user: Callable[..., User],
+    photo: bytes,
     key: str | None,
 ) -> None:
     other = verifying_game()
     store_result(other, make_photo_attempt, db)
 
-    sent = io.BytesIO(jpeg())
+    sent = io.BytesIO(photo)
     assert refused(lambda: begin_photo(make_user().id, other.id, sent, key, db)) == (
         ErrorCode.NOT_FOUND
     )
