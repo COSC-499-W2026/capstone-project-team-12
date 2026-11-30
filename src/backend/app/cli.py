@@ -1,15 +1,20 @@
-"""Command-line jobs, run by supercronic in the scheduler container (see crontab).
+"""Command-line jobs, run by supercronic in the scheduler container (see crontab), and the
+create-admin command, run by hand once at setup.
 
 python -m app.cli send-emails
 python -m app.cli expire-sessions
+python -m app.cli create-admin --email admin@example.com --username admin
 """
 
 import argparse
 import logging
 import sys
+from getpass import getpass
 
+from app.accounts.interface import AdminExistsError, create_first_admin
 from app.config import get_settings
 from app.db import SessionLocal
+from app.errors import AppError
 from app.game.interface import expire_idle_sessions
 from app.services.email_sender import SendReport, send_due_emails
 from app.services.smtp_mailer import SmtpMailer
@@ -52,14 +57,40 @@ def expire_sessions() -> int:
     return 0
 
 
+def create_admin(email: str, username: str) -> int:
+    """Create the first admin account. The password is asked for twice at a hidden prompt, never
+    taken as an argument, so it stays out of the shell history and the process list."""
+    password = getpass("Password: ")
+    if getpass("Password again: ") != password:
+        logger.error("create-admin: the passwords don't match")
+        return 1
+    with SessionLocal() as db:
+        try:
+            create_first_admin(email, username, password, db)
+        except (AdminExistsError, AppError) as err:
+            logger.error("create-admin: %s", err)
+            return 1
+        db.commit()
+    logger.info("create-admin: created the admin account %s", username)
+    return 0
+
+
+# the scheduled jobs; each one takes no arguments
 COMMANDS = {"send-emails": send_emails, "expire-sessions": expire_sessions}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
-    parser.add_argument("command", choices=sorted(COMMANDS))
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in sorted(COMMANDS):
+        commands.add_parser(name)
+    admin = commands.add_parser("create-admin", help="create the first admin account")
+    admin.add_argument("--email", required=True)
+    admin.add_argument("--username", required=True)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if args.command == "create-admin":
+        return create_admin(args.email, args.username)
     return COMMANDS[args.command]()
 
 

@@ -236,7 +236,9 @@ def test_bad_tokens_raise_invalid_token(db: Session, make_user: Callable[..., Us
     db.flush()
     with pytest.raises(AppError) as expired:
         EmailService.consume_token(raw, EmailKind.RESET_PASSWORD, db)
-    assert expired.value.message == "Verification or reset link is invalid, used or expired"
+    assert expired.value.message == (
+        "Verification, reset or set-password link is invalid, used or expired"
+    )
     db.refresh(row)
     assert row.used_at is None
     row.expires_at = datetime.now(UTC) + timedelta(minutes=30)

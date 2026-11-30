@@ -28,7 +28,7 @@ TOKEN_TTL = {
     EmailKind.CHANGE_EMAIL: timedelta(hours=24),
 }
 
-INVALID_LINK = "Verification or reset link is invalid, used or expired"
+INVALID_LINK = "Verification, reset or set-password link is invalid, used or expired"
 
 _PENDING_RESET = text(ONE_PENDING_RESET_WHERE)  # see models/email.py
 
