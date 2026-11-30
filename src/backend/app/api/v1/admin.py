@@ -433,7 +433,7 @@ def post_class_transfer(
     and the invitations already sent. A teaching assistant of the class who becomes its owner is
     an assistant no longer, and a pending invitation to them is cancelled.
 
-    404 NOT_FOUND for an unknown class and USER_NOT_FOUND for an unknown new owner; 403
+    404 NOT_FOUND for an unknown class and USER_NOT_FOUND for an unknown or deleted new owner; 403
     FORBIDDEN_ROLE if the new owner is a student or admin account; 422 VALIDATION_ERROR if they
     are deactivated or already own the class; 409 CLASS_ARCHIVED for an archived class. The
     transfer is recorded in the admin audit log as transfer_class.

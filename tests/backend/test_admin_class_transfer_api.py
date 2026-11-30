@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.accounts.interface import transfer_class
+from app.accounts.staff import deleted_email
 from app.errors import ErrorCode
 from app.models.accounts import INVITATION_TTL, ClassStaff, ClassStaffInvitation, User
 from app.models.engagement import Class
@@ -69,6 +70,7 @@ def test_the_new_teacher_owns_the_class_and_the_old_owner_loses_it(
     make_class_staff: Callable[..., ClassStaff],
     transfer_as: Callable[[User, UUID, UUID], Response],
     auth_headers: Callable[[User], dict[str, str]],
+    transaction_calls: list[str],
 ) -> None:
     teacher = make_user(role=UserRole.STAFF)
     assistant = make_user(role=UserRole.STAFF)
@@ -77,6 +79,7 @@ def test_the_new_teacher_owns_the_class_and_the_old_owner_loses_it(
     response = transfer_as(admin, school_class.id, teacher.id)
 
     assert response.status_code == HTTPStatus.OK, response.text
+    assert transaction_calls.count("commit") == 1
     assert response.json() == {
         "class_id": str(school_class.id),
         "owner_id": str(teacher.id),
@@ -115,23 +118,24 @@ def test_an_assistant_or_invitee_who_becomes_owner_is_only_the_owner(
     part: str,
 ) -> None:
     teacher = make_user(role=UserRole.STAFF)
-    invitation = ClassStaffInvitation(
-        class_id=school_class.id,
-        invitee_id=teacher.id,
-        email=teacher.email,
-        invited_by=owner.id,
-        expires_at=datetime.now(UTC) + INVITATION_TTL,
-    )
+    invitation: ClassStaffInvitation | None = None
     if part == "assistant":
         make_class_staff(school_class, teacher, ClassStaffRole.ASSISTANT)
     else:
+        invitation = ClassStaffInvitation(
+            class_id=school_class.id,
+            invitee_id=teacher.id,
+            email=teacher.email,
+            invited_by=owner.id,
+            expires_at=datetime.now(UTC) + INVITATION_TTL,
+        )
         db.add(invitation)
         db.flush()
 
     assert transfer_as(admin, school_class.id, teacher.id).status_code == HTTPStatus.OK
 
     assert staff_of(db, school_class) == {(teacher.id, ClassStaffRole.OWNER)}
-    if part == "invited":
+    if invitation is not None:
         db.refresh(invitation)
         assert invitation.status == InvitationStatus.CANCELLED
 
@@ -162,6 +166,7 @@ def test_non_admins_are_403_and_the_owner_stays(
     [
         ("unknown_class", HTTPStatus.NOT_FOUND, ErrorCode.NOT_FOUND),
         ("unknown_user", HTTPStatus.NOT_FOUND, ErrorCode.USER_NOT_FOUND),
+        ("deleted", HTTPStatus.NOT_FOUND, ErrorCode.USER_NOT_FOUND),
         ("student", HTTPStatus.FORBIDDEN, ErrorCode.FORBIDDEN_ROLE),
         ("admin", HTTPStatus.FORBIDDEN, ErrorCode.FORBIDDEN_ROLE),
         ("deactivated", HTTPStatus.UNPROCESSABLE_ENTITY, ErrorCode.VALIDATION_ERROR),
@@ -181,15 +186,19 @@ def test_a_refused_transfer_changes_and_records_nothing(
     status: int,
     code: ErrorCode,
 ) -> None:
-    role = {"student": UserRole.STUDENT, "admin": UserRole.ADMIN}.get(case, UserRole.STAFF)
-    new_owner_id = make_user(role=role, is_active=case != "deactivated").id
     if case == "unknown_user":
         new_owner_id = uuid4()
-    if case == "current_owner":
+    elif case == "current_owner":
         new_owner_id = owner.id
+    else:
+        role = {"student": UserRole.STUDENT, "admin": UserRole.ADMIN}.get(case, UserRole.STAFF)
+        new_owner = make_user(role=role, is_active=case not in {"deactivated", "deleted"})
+        if case == "deleted":  # as DELETE /admin/users/{id} leaves a teacher
+            new_owner.email = deleted_email(new_owner.id)
+        new_owner_id = new_owner.id
     if case == "archived":
         school_class.archived_at = datetime.now(UTC)
-        db.flush()
+    db.flush()
     class_id = uuid4() if case == "unknown_class" else school_class.id
 
     assert_error(transfer_as(admin, class_id, new_owner_id), status, code)

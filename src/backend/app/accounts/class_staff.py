@@ -20,6 +20,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app.accounts.staff import lock_account
 from app.engagement.interface import get_open_class_names, is_actively_enrolled, lock_open_class
 from app.errors import AppError, ErrorCode
 from app.models.accounts import INVITATION_TTL, ClassStaff, ClassStaffInvitation, User
@@ -168,15 +169,13 @@ def transfer_class(admin_id: UUID, class_id: UUID, new_owner_id: UUID, db: Sessi
     function never commits.
 
     Raises:
-        USER_NOT_FOUND: No account has new_owner_id.
+        USER_NOT_FOUND: No account has new_owner_id, or it was deleted.
         FORBIDDEN_ROLE: The account is a student or admin account.
         VALIDATION_ERROR: The account is deactivated, or already owns the class.
         NOT_FOUND: Class doesn't exist.
         CLASS_ARCHIVED: Class is archived.
     """
-    new_owner = lock_user(new_owner_id, db)
-    if new_owner is None:
-        raise AppError(ErrorCode.USER_NOT_FOUND, "No account has this id")
+    new_owner = lock_account(new_owner_id, db)
     if new_owner.role != UserRole.STAFF:
         raise AppError(ErrorCode.FORBIDDEN_ROLE, "Only a teacher (staff) account can own a class")
     if not new_owner.is_active:
