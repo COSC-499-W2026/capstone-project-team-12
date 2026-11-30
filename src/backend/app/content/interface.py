@@ -22,8 +22,9 @@ The code is in app.content.eligibility; this module only re-exports it.
 
 No row is locked. A content manager may deactivate a location or move a clue's primary recording
 while a game is drawing: `location_snapshot` checks eligibility again, so a location that stopped
-qualifying after `eligible_location_ids` read it is refused, and game draws another. A snapshot
-already taken keeps its recording, because recordings are never deleted while a game uses them.
+qualifying after `eligible_location_buildings` read it is refused, and game draws another. A
+snapshot already taken keeps its recording, because recordings are never deleted while a game uses
+them.
 
 A snapshot holds the answers. It is for the server only and must never appear in a
 student-facing response, error message or log.
