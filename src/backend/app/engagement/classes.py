@@ -2,6 +2,7 @@
 
 import re
 import secrets
+from collections.abc import Collection
 from datetime import UTC, datetime
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -314,3 +315,14 @@ def list_staff_classes(
     return [
         (school_class, ClassStaffRole(role)) for school_class, role in db.execute(statement).all()
     ]
+
+
+def get_open_class_names(class_ids: Collection[UUID], db: Session) -> dict[UUID, str]:
+    """Return the names of the given classes that exist and aren't archived, by class id.
+
+    One query however many ids are given. Unknown and archived classes are left out.
+    """
+    rows = db.execute(
+        select(Class.id, Class.name).where(Class.id.in_(class_ids), Class.archived_at.is_(None))
+    )
+    return {row.id: row.name for row in rows}
