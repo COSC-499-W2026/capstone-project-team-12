@@ -270,6 +270,8 @@ def test_assistant_can_view_analytics(
     (row,) = response.json()["locations"]
     assert row["location_id"] == str(location.id)
     assert {"label", "room_number", "name", "location_name"}.isdisjoint(row)
+    assert location.room_number is not None
+    assert location.room_number not in response.text
 
 
 def test_unknown_class_cannot_be_read(

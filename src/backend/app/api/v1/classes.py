@@ -352,6 +352,7 @@ class ClassAnalyticsResponse(BaseModel):
         "times, average clue plays, flags, and GPS overrides. Only completed and failed "
         "classroom location results are included. Practice sessions "
         "are excluded. Per-location rows are identified by location ID. "
+        "Room numbers are omitted, and the teacher portal maps IDs with GET /content/locations. "
         "Class owners and assigned teaching assistants "
         "may access statistics, including for archived classrooms."
     ),
