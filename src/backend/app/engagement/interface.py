@@ -50,6 +50,7 @@ from app.engagement.class_statistics import (
 )
 from app.engagement.classes import (
     create_class,
+    create_class_with_code,
     deactivate_access_code,
     generate_access_code,
     get_open_class_names,
@@ -59,6 +60,11 @@ from app.engagement.classes import (
 )
 from app.engagement.daily_challenges import ensure_daily_challenges, list_daily_challenges
 from app.engagement.leaderboard import LeaderboardEntry, get_class_leaderboard
+from app.engagement.leaderboard import (
+    LeaderboardEntry,
+    get_class_leaderboard,
+    view_class_leaderboard,
+)
 from app.engagement.overview import (
     DailyChallengeProgress,
     EngagementOverview,
@@ -120,6 +126,7 @@ __all__ = [
     "EngagementResult",
     "apply_location_result",
     "create_class",
+    "create_class_with_code",
     "deactivate_access_code",
     "enrolment_ended_by_archive",
     "generate_access_code",
@@ -149,6 +156,7 @@ __all__ = [
     "list_unlocked_achievements",
     "LeaderboardEntry",
     "get_class_leaderboard",
+    "view_class_leaderboard",
     "LocationAnalytics",
     "get_class_clue_plays",
     "get_class_location_analytics",
