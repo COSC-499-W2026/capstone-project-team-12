@@ -4,83 +4,37 @@ got no result. Counting a result is tested through finish_photo_location in test
 """
 
 import io
-from collections.abc import Callable, Iterator
-from datetime import UTC, datetime, timedelta
+from collections.abc import Callable
+from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
-from uuid import UUID
 
 import pytest
-from PIL import Image
-from sqlalchemy import event, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
-from verification_fixtures import DONE, KEY, MakeAttempt
+from verification_fixtures import AN_HOUR_AGO, DONE, KEY, NOW, MakeAttempt, jpeg, refused
 
-from app.errors import AppError, ErrorCode
-from app.game.photo import PhotoReplay, PhotoUpload, begin_photo, release_photo
-from app.models.enums import LocationStatus, SessionState
+from app.errors import ErrorCode
+from app.game.interface import PhotoReplay, PhotoUpload, begin_photo, release_photo
+from app.models.enums import SessionState
 from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
 
-NOW = datetime(2026, 11, 11, 20, 0, tzinfo=UTC)
-AN_HOUR_AGO = NOW - timedelta(hours=1)
 COMPLETED = {"state": SessionState.COMPLETED, "completed_at": AN_HOUR_AGO}
 ENDED = {
     "paused": {"state": SessionState.PAUSED, "paused_at": AN_HOUR_AGO},
     "completed": COMPLETED,
     "abandoned": {"state": SessionState.ABANDONED, "end_reason": "quit"},
-    "idle": {"last_activity_at": NOW - timedelta(days=3)},  # only a new upload expires it
+    # only a new upload expires it
+    "idle": {"last_activity_at": NOW - timedelta(days=3)},
 }
-
-
-def jpeg() -> bytes:
-    data = io.BytesIO()
-    Image.new("RGB", (64, 48), "white").save(data, "JPEG")
-    return data.getvalue()
 
 
 @pytest.fixture(autouse=True)
 def media(stored_media_dir: Path, db: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     """Photos go to the test's folder; no autoflush, as in the app's sessions."""
     monkeypatch.setattr(db, "autoflush", False)
-
-
-@pytest.fixture
-def photo_game(
-    db: Session,
-    make_game_session: Callable[..., GameSession],
-    make_session_location: Callable[..., SessionLocation],
-    freeze_clock: Callable[..., None],
-    playable_location_ids: Callable[..., list[UUID]],
-) -> Callable[..., GameSession]:
-    """An active game at the first of `locations` playable locations, which is in Stage 2 with
-    `attempts_used`; last game action an hour ago; the game's clock frozen at NOW."""
-
-    def make(locations: int = 2, attempts_used: int = 0) -> GameSession:
-        freeze_clock(NOW, "app.game.photo", "app.game.control", "app.game.status")
-        game = make_game_session(last_activity_at=AN_HOUR_AGO)
-        ids = playable_location_ids()
-        stage_2 = {"status": LocationStatus.VERIFYING, "started_at": AN_HOUR_AGO, "arrived_at": NOW}
-        make_session_location(game, 1, location_id=ids[0], attempts_used=attempts_used, **stage_2)
-        for position in range(2, locations + 1):
-            make_session_location(game, position, location_id=ids[position - 1])
-        db.flush()
-        return game
-
-    return make
-
-
-@pytest.fixture
-def statements(db: Session) -> Iterator[list[str]]:
-    seen: list[str] = []
-
-    def record(_conn: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
-        seen.append(statement)
-
-    event.listen(db.get_bind(), "before_cursor_execute", record)
-    yield seen
-    event.remove(db.get_bind(), "before_cursor_execute", record)
 
 
 def locked_in_order(statements: list[str], tables: tuple[str, ...]) -> bool:
@@ -108,17 +62,11 @@ def store_result(game: GameSession, make_photo_attempt: MakeAttempt, db: Session
     return stored
 
 
-def refused(call: Callable[[], object]) -> ErrorCode:
-    with pytest.raises(AppError) as error:
-        call()
-    return error.value.code
-
-
 @pytest.mark.parametrize("key", [None, KEY])
 def test_a_new_upload_locks_in_order_and_reserves_the_next_attempt(
-    db: Session, photo_game: Callable[..., GameSession], statements: list[str], key: str | None
+    db: Session, verifying_game: Callable[..., GameSession], statements: list[str], key: str | None
 ) -> None:
-    game = photo_game(attempts_used=2)
+    game = verifying_game(attempts_used=2)
     statements.clear()
 
     upload = begin(game, db, key)
@@ -129,21 +77,20 @@ def test_a_new_upload_locks_in_order_and_reserves_the_next_attempt(
     assert (attempt.status, attempt.attempt_no, attempt.idempotency_key) == ("processing", 3, key)
     location = db.get_one(SessionLocation, upload.location_id)
     assert (location.attempts_used, upload.accepted_answers) == (2, ("SCI333",))
-    assert game.last_activity_at == NOW  # an upload is a game action
+    # an upload is a game action
+    assert game.last_activity_at == NOW
 
 
 @pytest.mark.parametrize("fields", [{}, *ENDED.values()], ids=["active", *ENDED])
 def test_a_key_with_a_result_is_replayed_in_any_game_state_and_changes_nothing(
     db: Session,
-    photo_game: Callable[..., GameSession],
+    verifying_game: Callable[..., GameSession],
     make_photo_attempt: MakeAttempt,
     fields: dict[str, Any],
 ) -> None:
-    game = photo_game()
+    # the game is created as it is by the time the key is sent again
+    game = verifying_game(**fields)
     stored = store_result(game, make_photo_attempt, db)
-    for name, value in fields.items():  # what happened to the game since
-        setattr(game, name, value)
-    db.flush()
     before = (game.state, game.last_activity_at)
 
     replay = begin_photo(game.student_id, game.id, io.BytesIO(jpeg()), KEY, db)
@@ -156,26 +103,26 @@ def test_a_key_with_a_result_is_replayed_in_any_game_state_and_changes_nothing(
     [
         # with a key the file is checked first, since the lookup needs its SHA-256
         (b"not a photo", KEY, False, ErrorCode.UNSUPPORTED_MEDIA_TYPE),
-        (b"not a photo", None, False, ErrorCode.SESSION_NOT_ACTIVE),  # the spec's order
-        (jpeg(), KEY, True, ErrorCode.NOT_FOUND),  # a key is never looked up in it
+        # the spec's order
+        (b"not a photo", None, False, ErrorCode.SESSION_NOT_ACTIVE),
+        # a key is never looked up in it
+        (jpeg(), KEY, True, ErrorCode.NOT_FOUND),
         (jpeg(), None, True, ErrorCode.NOT_FOUND),
     ],
     ids=["key-file-first", "no-key-game-first", "others-key", "others"],
 )
 def test_begin_refuses_in_order_and_writes_nothing(
     db: Session,
-    photo_game: Callable[..., GameSession],
+    verifying_game: Callable[..., GameSession],
     make_photo_attempt: MakeAttempt,
     photo: bytes,
     key: str | None,
     others: bool,
     code: ErrorCode,
 ) -> None:
-    game, other = photo_game(), photo_game()
-    store_result(other, make_photo_attempt, db)  # with the key and file sent
-    for name, value in COMPLETED.items():
-        setattr(game, name, value)
-    db.flush()
+    game, other = verifying_game(**COMPLETED), verifying_game()
+    # with the key and file sent
+    store_result(other, make_photo_attempt, db)
 
     def upload(target: GameSession) -> object:
         return begin_photo(game.student_id, target.id, io.BytesIO(photo), key, db)
@@ -185,13 +132,14 @@ def test_begin_refuses_in_order_and_writes_nothing(
 
 
 def test_a_released_attempt_frees_its_number_and_key_and_no_phase_commits(
-    db: Session, photo_game: Callable[..., GameSession], transaction_calls: list[str]
+    db: Session, verifying_game: Callable[..., GameSession], transaction_calls: list[str]
 ) -> None:
-    game = photo_game()
+    game = verifying_game()
     upload = begin(game, db, KEY)
 
     release_photo(upload, db)
-    again = begin(game, db, KEY)  # the same photo sent again after the failure
+    # the same photo sent again after the failure
+    again = begin(game, db, KEY)
 
     first, second = (db.get_one(PhotoAttempt, sent.pending.id) for sent in (upload, again))
     assert (first.status, second.status, second.attempt_no) == ("error", "processing", 1)

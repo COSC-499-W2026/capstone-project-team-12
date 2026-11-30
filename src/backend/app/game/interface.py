@@ -23,6 +23,11 @@ with its locations.
 clear_positions: deleting (anonymising) an account clears the GPS positions kept in its games.
 
 record_clue_play: POST /games/{id}/clue-plays counts one play of the current location's clue.
+
+begin_photo, release_photo: POST /games/{id}/verification/photo's first phase and its clean-up
+when the photo gets no result (A10; spec Stage 2). begin_photo returns a PhotoReplay (the stored
+response of a repeated Idempotency-Key) or a PhotoUpload (the reserved attempt and what OCR
+needs); the route commits after each call.
 """
 
 from datetime import UTC, datetime
@@ -34,6 +39,7 @@ from sqlalchemy.orm import Session
 from app.game.clue_plays import record_clue_play
 from app.game.export import list_games_for_export
 from app.game.history import list_history
+from app.game.photo import PhotoReplay, PhotoUpload, begin_photo, release_photo
 from app.game.sessions import (
     abandon_sessions,
     expire_idle_sessions,
@@ -45,6 +51,9 @@ from app.models.enums import SessionEndReason
 from app.models.game import OPEN_SESSION_STATES, GameSession, SessionLocation
 
 __all__ = [
+    "PhotoReplay",
+    "PhotoUpload",
+    "begin_photo",
     "clear_positions",
     "end_open_sessions",
     "expire_idle_sessions",
@@ -53,6 +62,7 @@ __all__ = [
     "list_history",
     "record_clue_play",
     "refuse_if_game_open",
+    "release_photo",
 ]
 
 

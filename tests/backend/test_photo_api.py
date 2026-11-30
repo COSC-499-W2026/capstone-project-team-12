@@ -4,7 +4,6 @@ OCR is replaced by a fake `read_text` that returns fixed text boxes, so no model
 game rows are committed before each request, so a refusal's rollback only undoes the request.
 """
 
-import io
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -15,6 +14,7 @@ from httpx2 import Response
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from verification_fixtures import jpeg
 
 from app.errors import ErrorCode
 from app.models.accounts import User
@@ -32,12 +32,6 @@ RESULT_FIELDS = {"result", "attempt", "attempts_remaining", "feedback"} | {
     "next",
     "summary",
 }
-
-
-def jpeg() -> bytes:
-    data = io.BytesIO()
-    Image.new("RGB", (64, 48), "white").save(data, "JPEG")
-    return data.getvalue()
 
 
 @pytest.fixture

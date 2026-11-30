@@ -5,11 +5,11 @@ result counts, scoring and moving on. It reaches the photo and its attempt recor
 `verification.interface`; verification never imports game.
 
 The spec's two transactions, with OCR between them and no lock held while it runs (A10 plan
-3.3). The route calls each phase once and commits after it: `begin_photo` (a replay, or a new
-attempt reserved), OCR, then the result counted (A10 p6c). If anything fails after the
-reservation, the route rolls back and calls `release_photo` in a new transaction. Until the
-route moves to the phases (A10 p7d), it calls `lock_photo_location` and `finish_photo_location`
-in one transaction.
+3.3). The route calls each phase once, through `game.interface`, and commits after it:
+`begin_photo` (a replay, or a new attempt reserved), OCR, then the result counted (A10 p6c). If
+anything fails after the reservation, the route rolls back and calls `release_photo` in a new
+transaction. Until the route moves to the phases (A10 p7d), it calls `lock_photo_location` and
+`finish_photo_location` in one transaction.
 
 Lock order, as everywhere: the user, then the game, then the location. Every step locks the user
 first, because scoring needs that lock: taking it only when finishing would put it after the
@@ -93,24 +93,29 @@ def begin_photo(
     key's format. Errors: those of `lock_photo_location`, `read_photo` (413, 415),
     `find_replay` and `reserve_attempt` (422, 409). Flushed; doesn't commit.
     """
-    data = None
+    checked = None
     if key is not None:
         lock_user(student_id, db)
         lock_game(student_id, game_id, db)
-        data = read_photo(photo)
-        replayed = find_replay(game_id, key, sha256(data).hexdigest(), db)
+        checked = _read(photo)
+        replayed = find_replay(game_id, key, checked[1], db)
         if replayed is not None:
             # stored with the result; only the purge job (not built yet) would clear it
             if replayed.response_json is None:  # pragma: no cover
                 raise RuntimeError("A finished photo attempt has no stored response")
             return PhotoReplay(replayed.response_json)
     location = lock_photo_location(student_id, game_id, db)
-    if data is None:
-        data = read_photo(photo)
+    data, sha = checked or _read(photo)
     prepared = prepare_photo(data)
-    pending = reserve_attempt(location, key, sha256(data).hexdigest(), prepared, db)
+    pending = reserve_attempt(location, key, sha, prepared, db)
     answers = tuple(location.accepted_answers_snapshot)
     return PhotoUpload(pending, location.id, answers, prepared)
+
+
+def _read(photo: IO[bytes]) -> tuple[bytes, str]:
+    """The checked file (`read_photo`) and its SHA-256, as hex."""
+    data = read_photo(photo)
+    return data, sha256(data).hexdigest()
 
 
 def release_photo(upload: PhotoUpload, db: Session) -> None:
