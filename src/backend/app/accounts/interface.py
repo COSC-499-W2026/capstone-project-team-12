@@ -32,7 +32,9 @@ from app.accounts.profile import get_profile_classes
 from app.accounts.register import AdminExistsError, create_first_admin, email_is_valid
 from app.accounts.staff import (
     create_teacher,
+    find_accounts,
     list_staff_accounts,
+    send_reset_link,
     set_staff_active,
     update_user,
 )
@@ -59,6 +61,8 @@ __all__ = [
     "list_staff_accounts",
     "set_staff_active",
     "update_user",
+    "find_accounts",
+    "send_reset_link",
     "get_profile_classes",
     "invite_assistant",
     "remove_assistant",
