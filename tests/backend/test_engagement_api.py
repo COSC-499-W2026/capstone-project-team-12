@@ -324,9 +324,12 @@ def test_current_and_best_streak_are_returned(
     db: Session,
     make_user: Callable[..., User],
     auth_headers: Callable[[User], dict[str, str]],
+    freeze_clock: Callable[..., None],
 ) -> None:
     student = make_user(role=UserRole.STUDENT)
-    today = app_calendar_date()
+    now = datetime(2026, 11, 14, 7, 30, tzinfo=UTC)
+    freeze_clock(now, "app.engagement.overview")
+    today = app_calendar_date(now)
     db.add(
         UserStats(
             user_id=student.id,
