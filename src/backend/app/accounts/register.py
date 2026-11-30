@@ -110,6 +110,29 @@ def insert_user(
         raise  # any other constraint is a real error
 
 
+class AdminExistsError(Exception):
+    """create-admin only makes the first admin account; the admin API never makes one."""
+
+
+def create_first_admin(email: str, username: str, password: str, db: Session) -> User:
+    """Add the first admin account, with its address counted as verified so a forgotten password
+    can be reset, and return it. Doesn't commit.
+
+    AdminExistsError if any admin account exists. Not locked: the command is run by hand once,
+    at setup. AppError VALIDATION_ERROR for a password that breaks the rules or a badly formed
+    address or username, EMAIL_TAKEN or USERNAME_TAKEN as for any account (insert_user).
+    """
+    validate_password_security(password)
+    if db.scalar(select(User.id).where(User.role == UserRole.ADMIN).limit(1)) is not None:
+        raise AdminExistsError("An admin account already exists.")
+    user = insert_user(
+        email, username, password, role=UserRole.ADMIN, can_manage_content=False, db=db
+    )
+    user.email_verified_at = func.now()
+    db.flush()
+    return user
+
+
 def username_exists(username: str, db: Session) -> bool:
     """Returns True if username is found in the db, and False if there were no results."""
     query = select(User.username).where(func.lower(User.username) == username.lower()).limit(1)
