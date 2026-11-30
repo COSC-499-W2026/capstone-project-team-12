@@ -3,7 +3,8 @@
 ended_at (#348): when the game was completed, quit, reset, expired or closed with its class.
 Before this, the history and the summary used last_activity_at for every abandoned game, which
 for an expired or class-closed game is the student's last action, not the end. Games that
-already ended get completed_at, or last_activity_at, the best value there is for them.
+already ended get completed_at, else last_activity_at, plus 24 hours (the default idle limit)
+for expired ones.
 
 Revision ID: afba2e151aa3
 Revises: cb2b89a8fc49
