@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.errors import AppError, ErrorCode
 from app.game.interface import get_open_session_id, refuse_if_game_open
-from app.game.sessions import abandon_sessions, end_open_sessions, session_idle_limit
+from app.game.sessions import end_open_sessions, expire_idle_sessions, session_idle_limit
 from app.models.accounts import ClassStaff, User
 from app.models.engagement import Class, ClassEnrollment
 from app.models.enums import (
@@ -140,25 +140,34 @@ def test_no_open_game_gives_none(
 
 
 @pytest.mark.parametrize(
-    ("reason", "ends_after_last_action"),
+    ("reason", "played_ago", "ends_after_last_action"),
     [
-        (SessionEndReason.CLASS_CLOSED, timedelta(days=5)),
-        (SessionEndReason.EXPIRED, session_idle_limit()),
+        # idle for days when the class closed: it ended when it went idle
+        (SessionEndReason.CLASS_CLOSED, timedelta(days=5), session_idle_limit()),
+        # still being played: it ends at the close
+        (SessionEndReason.CLASS_CLOSED, timedelta(hours=1), timedelta(hours=1)),
+        (SessionEndReason.EXPIRED, timedelta(days=5), session_idle_limit()),
     ],
 )
 def test_a_game_the_system_ends_keeps_its_last_action_and_gets_its_real_end(
     db: Session,
+    make_class: Callable[..., Class],
     make_game_session: Callable[..., GameSession],
     freeze_clock: Callable[..., None],
     reason: SessionEndReason,
+    played_ago: timedelta,
     ends_after_last_action: timedelta,
 ) -> None:
     now = datetime(2026, 11, 7, 15, tzinfo=UTC)
-    last_played = now - timedelta(days=5)
+    last_played = now - played_ago
     freeze_clock(now, "app.game.sessions")
-    game = make_game_session(last_activity_at=last_played)
+    school_class = make_class()
+    game = make_game_session(class_id=school_class.id, last_activity_at=last_played)
 
-    abandon_sessions(reason, [GameSession.id == game.id], db)
+    if reason == SessionEndReason.CLASS_CLOSED:
+        end_open_sessions(school_class.id, db)
+    else:
+        expire_idle_sessions(db, batch_size=100)
 
     db.refresh(game)
     assert (game.end_reason, game.ended_at, game.last_activity_at) == (

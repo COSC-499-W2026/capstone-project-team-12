@@ -66,6 +66,7 @@ def finished(make_game_session: Callable[..., GameSession]) -> Callable[..., Gam
             state=SessionState.ABANDONED,
             end_reason=reason,
             last_activity_at=ended,
+            ended_at=ended,
             **fields,
         )
 
