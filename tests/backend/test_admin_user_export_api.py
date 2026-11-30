@@ -30,6 +30,8 @@ from app.models.enums import (
     ClassStaffRole,
     Language,
     LocationStatus,
+    SessionEndReason,
+    SessionState,
     SkipReason,
     UserRole,
 )
@@ -195,6 +197,32 @@ def test_a_students_games_and_engagement_are_exported_but_not_another_students(
     # photos aren't stored yet
     assert body["photos"] == []
     assert str(other_game.id) not in response.text
+
+
+def test_an_expired_games_ended_at_is_exported(
+    admin: User,
+    make_user: Callable[..., User],
+    make_game_session: Callable[..., GameSession],
+    export: Callable[[User, UUID], Response],
+) -> None:
+    student = make_user()
+    last_activity = datetime(2026, 11, 1, 10, tzinfo=UTC)
+    ended = datetime(2026, 11, 1, 15, tzinfo=UTC)
+    game = make_game_session(
+        student,
+        state=SessionState.ABANDONED,
+        end_reason=SessionEndReason.EXPIRED,
+        last_activity_at=last_activity,
+        ended_at=ended,
+    )
+
+    response = export(admin, student.id)
+
+    assert response.status_code == HTTPStatus.OK, response.text
+    [session] = response.json()["sessions"]
+    assert session["id"] == str(game.id)
+    assert datetime.fromisoformat(session["ended_at"]) == ended
+    assert datetime.fromisoformat(session["last_activity_at"]) == last_activity
 
 
 def test_a_teachers_export_lists_the_classes_they_own_and_the_ones_they_assist(
