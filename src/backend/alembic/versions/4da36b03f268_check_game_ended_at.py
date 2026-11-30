@@ -16,8 +16,11 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    # the same rule as afba2e151aa3, for games that ended without ended_at since then
     op.execute(
-        "UPDATE game_sessions SET ended_at = COALESCE(completed_at, last_activity_at) "
+        "UPDATE game_sessions SET ended_at = CASE WHEN end_reason = 'expired' "
+        "THEN last_activity_at + interval '24 hours' "
+        "ELSE COALESCE(completed_at, last_activity_at) END "
         "WHERE state IN ('completed', 'abandoned') AND ended_at IS NULL"
     )
     op.create_check_constraint(
