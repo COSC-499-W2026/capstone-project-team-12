@@ -59,7 +59,11 @@ from app.engagement.classes import (
     update_class_settings,
 )
 from app.engagement.daily_challenges import ensure_daily_challenges, list_daily_challenges
-from app.engagement.leaderboard import LeaderboardEntry, get_class_leaderboard
+from app.engagement.leaderboard import (
+    LeaderboardEntry,
+    get_class_leaderboard,
+    view_class_leaderboard,
+)
 from app.engagement.stats import (
     GameEngagement,
     LanguageEngagementStats,
@@ -140,6 +144,7 @@ __all__ = [
     "list_unlocked_achievements",
     "LeaderboardEntry",
     "get_class_leaderboard",
+    "view_class_leaderboard",
     "LocationAnalytics",
     "get_class_clue_plays",
     "get_class_location_analytics",

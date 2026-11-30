@@ -8,7 +8,9 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy.orm import Session
 
+from app.engagement.interface import view_class_leaderboard
 from app.engagement.leaderboard import LeaderboardEntry, get_class_leaderboard
+from app.errors import AppError, ErrorCode
 from app.models.accounts import User
 from app.models.engagement import Class, ClassEnrollment, PointsLedger
 from app.models.enums import EnrollmentEndReason, Language
@@ -209,3 +211,16 @@ def test_leaderboard_entry_is_immutable() -> None:
 
     with pytest.raises(FrozenInstanceError):
         entry.total_points = 200  # type: ignore[misc]
+
+
+def test_staff_cannot_view_disabled_class_leaderboard(
+    db: Session,
+    make_class: Callable[..., Class],
+) -> None:
+    school_class = make_class(leaderboard_enabled=False)
+
+    with pytest.raises(AppError) as error:
+        view_class_leaderboard(
+            uuid4(), school_class.id, db, viewer_is_staff=True, offset=0, limit=20
+        )
+    assert error.value.code == ErrorCode.LEADERBOARD_DISABLED
