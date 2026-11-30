@@ -1,7 +1,7 @@
 """Class leaderboard scoring queries for A14 (#88).
 
-This module contains read-only scoring logic. HTTP authorization and
-leaderboard-enabled checks belong to the API layer.
+This module contains read-only scoring logic. The route checks access through
+require_class_viewer, and view_class_leaderboard checks the leaderboard setting.
 """
 
 from dataclasses import dataclass
@@ -10,8 +10,9 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.errors import AppError, ErrorCode
 from app.models.accounts import User
-from app.models.engagement import ClassEnrollment, PointsLedger
+from app.models.engagement import Class, ClassEnrollment, PointsLedger
 from app.models.enums import EnrollmentEndReason
 
 
@@ -104,3 +105,20 @@ def get_class_leaderboard(
         previous_points = score
 
     return entries
+
+
+def view_class_leaderboard(
+    viewer_id: UUID, class_id: UUID, db: Session, *, viewer_is_staff: bool, offset: int, limit: int
+) -> tuple[list[LeaderboardEntry], int]:
+    """Check the leaderboard setting, then return a page of rankings and the total."""
+    school_class = db.get_one(Class, class_id)
+    if not school_class.leaderboard_enabled:
+        raise AppError(ErrorCode.LEADERBOARD_DISABLED)
+
+    entries = get_class_leaderboard(
+        class_id,
+        db,
+        viewer_id=viewer_id,
+        include_archived_enrolments=viewer_is_staff and school_class.archived_at is not None,
+    )
+    return entries[offset : offset + limit], len(entries)
