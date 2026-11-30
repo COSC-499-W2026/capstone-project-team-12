@@ -56,12 +56,14 @@ def test_a_reset_link_sets_a_new_password_once(
     admin: User,
     make_user: Callable[..., User],
     send_link: Callable[[User, UUID], Response],
+    transaction_calls: list[str],
 ) -> None:
     student = make_user(email_verified_at=datetime.now(UTC), password_hash=PASSWORD_HASH)
 
     response = send_link(admin, student.id)
 
     assert response.status_code == HTTPStatus.ACCEPTED, response.text
+    assert transaction_calls.count("commit") == 1
     assert response.json() == {"sent": "reset_password"}
     assert queued(db, student) == [EmailKind.RESET_PASSWORD]
     [entry] = audit_entries(db, admin)
