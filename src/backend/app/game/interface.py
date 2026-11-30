@@ -29,7 +29,8 @@ the clean-up when the photo gets no result (A10; spec Stage 2). begin_photo retu
 (the stored response of a repeated Idempotency-Key) or a PhotoUpload (the reserved attempt and
 what OCR needs). finish_photo counts the OCR result and hands the route a PhotoOutcome (its
 PhotoProgress and FeedbackPhrases) to build the response body from; game stores that body for
-replays. The route commits after each call.
+replays. The route commits after each call. Stage: the photo response names the next location's
+stage.
 """
 
 from datetime import UTC, datetime
@@ -39,6 +40,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.game.clue_plays import record_clue_play
+from app.game.current_location import Stage
 from app.game.export import list_games_for_export
 from app.game.history import list_history
 from app.game.photo import (
@@ -67,6 +69,7 @@ __all__ = [
     "PhotoProgress",
     "PhotoReplay",
     "PhotoUpload",
+    "Stage",
     "begin_photo",
     "clear_positions",
     "end_open_sessions",
