@@ -4,9 +4,10 @@ import.
 When code outside game needs something from it, agree on the signature with its users first,
 then add it here.
 
-end_open_sessions: archiving a class, or a student leaving or being removed, ends their open
-games. Engagement doesn't call game (that would be a cycle); the route calls engagement and then
-this function, in the same transaction (spec, Architecture and Session Lifecycle).
+archive_class_and_end_games, remove_student_and_end_games, leave_class_and_end_games: archiving
+a class, or a student leaving or being removed, ends their open games. Engagement doesn't call
+game (that would be a cycle), so game calls engagement first, then ends the games, in the same
+transaction (spec, Architecture and Session Lifecycle).
 
 get_open_session_id: switching the current class or the Practice language is refused while the
 student has an open game (spec, Starting a Session), so accounts asks game instead of reading
@@ -54,13 +55,14 @@ from app.game.photo import (
     release_photo,
 )
 from app.game.sessions import (
-    abandon_sessions,
+    archive_class_and_end_games,
     expire_idle_sessions,
     game_already_open,
     idle_condition,
+    leave_class_and_end_games,
+    remove_student_and_end_games,
     session_idle_limit,
 )
-from app.models.enums import SessionEndReason
 from app.models.game import OPEN_SESSION_STATES, GameSession, SessionLocation
 
 __all__ = [
@@ -70,32 +72,20 @@ __all__ = [
     "PhotoReplay",
     "PhotoUpload",
     "Stage",
+    "archive_class_and_end_games",
     "begin_photo",
     "clear_positions",
-    "end_open_sessions",
     "expire_idle_sessions",
     "finish_photo",
     "get_open_session_id",
+    "leave_class_and_end_games",
     "list_games_for_export",
     "list_history",
     "record_clue_play",
     "refuse_if_game_open",
     "release_photo",
+    "remove_student_and_end_games",
 ]
-
-
-def end_open_sessions(class_id: UUID, db: Session, student_id: UUID | None = None) -> int:
-    """End the open (active or paused) games in a class and return how many ended.
-
-    All students' games when the class is archived, or one student's when they leave or are
-    removed. The games become abandoned with end_reason class_closed, and their unfinished
-    locations are skipped (session_ended). Points already earned stay, and so does
-    last_activity_at, since closing a class isn't something the student did. Doesn't commit.
-    """
-    conditions = [GameSession.class_id == class_id]
-    if student_id is not None:
-        conditions.append(GameSession.student_id == student_id)
-    return len(abandon_sessions(SessionEndReason.CLASS_CLOSED, conditions, db))
 
 
 def get_open_session_id(student_id: UUID, db: Session) -> UUID | None:
