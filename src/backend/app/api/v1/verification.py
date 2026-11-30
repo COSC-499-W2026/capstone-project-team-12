@@ -1,22 +1,30 @@
 """POST /games/{id}/verification/photo: Stage 2, the sign photo (A10; DFD 3.0 and process 2.6).
 
-The router calls both components in turn, so neither imports the other: game locks the current
-location (`lock_photo_location`), verification reads the photo and decides
-(`verify_photo`), and game applies the result (`finish_photo_location`).
+The photo exception to "a route calls one service function and commits once" (#464): the spec
+needs two transactions with OCR between them and no database lock held while it runs (Stage 2,
+"Retries and concurrency"), and a service doesn't commit. So the route only sequences the steps,
+each through a component's interface, and commits after each:
 
-A first slice of the spec's pipeline (A10 plan, demo cut): one transaction, so OCR reads the photo
-while the user, game and location rows are locked. Still to come with photo_attempts: attempt
-records, the Idempotency-Key, committing before OCR (the two-phase flow), the OCR queue (503
-OCR_BUSY) and the rate limit. Costs until then: (1) unlimited concurrent reads, each holding a
-pooled connection (about 15 at once exhaust the pool); (2) the user row stays locked, so a refresh
-or login waits; (3) a missing feedback phrase raises 404 after OCR and rolls the result back.
+1. `game.interface.begin_photo`: an Idempotency-Key's stored response, or a new attempt reserved
+   as `processing`. Committed.
+2. `verification.interface.read_sign`: OCR, outside any transaction.
+3. `game.interface.finish_photo`: the result counted and its response stored. Committed.
+
+If OCR or step 3 fails, `game.interface.release_photo` releases the attempt in a new transaction,
+so it isn't counted and the same key can be sent again. Game owns every rule (locks, replays,
+which result counts, the summary, the feedback phrases); this module only maps the outcome to
+the response body.
+
+Still to come: the OCR queue (at most 2 reads at once, 503 OCR_BUSY when 10 wait) and fresh audio
+links in a replayed response (plan Q4; a replay returns the stored body as it is).
 """
 
 from http import HTTPStatus
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, UploadFile
+from fastapi import APIRouter, Depends, Header, UploadFile
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -27,15 +35,20 @@ from app.api.v1.game_actions import play
 from app.api.v1.game_responses import FeedbackResponse, GameSummaryResponse, summary_response
 from app.db import get_db
 from app.errors import error_responses
-from app.game.current_location import Stage
-from app.game.photo import PhotoProgress, finish_photo_location, lock_photo_location
-from app.game.summary import GameSummary, get_summary
+from app.game.interface import (
+    PhotoOutcome,
+    PhotoReplay,
+    PhotoUpload,
+    Stage,
+    begin_photo,
+    finish_photo,
+    release_photo,
+)
 from app.models.accounts import User
-from app.models.enums import FeedbackCode, LocationStatus, PhotoResult, SessionState
-from app.services.audio import get_audio_service
+from app.models.enums import LocationStatus, PhotoResult
+from app.models.verification import IDEMPOTENCY_KEY_PATTERN
 from app.services.uploads import BYTES_PER_MB
-from app.verification.matching import Decision
-from app.verification.verify import verify_photo
+from app.verification.interface import read_sign
 
 verification_router = APIRouter(prefix="/games", tags=["verification"])
 
@@ -90,6 +103,7 @@ class PhotoResponse(BaseModel):
         HTTPStatus.CONFLICT,
         HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
         HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+        HTTPStatus.SERVICE_UNAVAILABLE,
     ),
 )
 @file_limit(lambda settings: settings.max_media_file_mb * BYTES_PER_MB)
@@ -98,7 +112,16 @@ def upload_photo(
     photo: UploadFile,
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
-) -> PhotoResponse:
+    idempotency_key: Annotated[
+        str | None,
+        Header(
+            alias="Idempotency-Key",
+            pattern=IDEMPOTENCY_KEY_PATTERN,
+            description="Optional; 1-128 visible ASCII characters, new for each photo. Send the "
+            "same key again when retrying the same photo after a network error.",
+        ),
+    ] = None,
+) -> JSONResponse:
     """Send a photo of the room sign for the current location, in Stage 2.
 
     `photo`: a JPEG or PNG of at most 5 MB (by default), recognised by its first bytes (not its
@@ -111,53 +134,62 @@ def upload_photo(
     Either way the response has `location_result`, `engagement` and `next`, the new current
     location; after the last location the game is completed, `next` is null, `summary` is the
     game summary (the same body as GET /games/{id}/summary) and `feedback` ends with
-    SESSION_COMPLETE. `summary` is null until then. A refused file (413, 415) or a server error
-    uses no attempt.
+    SESSION_COMPLETE. `summary` is null until then. A refused file (413, 415), a refused
+    request (409, 503) or a server error uses no attempt.
 
-    Not yet supported: the `Idempotency-Key` header, so a retried upload is a new attempt.
+    `Idempotency-Key`: sending a key again with the same file returns the first response
+    unchanged and uses no attempt, also once the location or the game has finished; its audio
+    links may have expired by then (fetch current-location for a new clue link). Without a key
+    every upload is a new attempt.
 
     409 SESSION_NOT_ACTIVE for a paused game (resume first), a game that has ended, or one idle
-    for the expiry limit (24 hours by default), which is expired. 409 INVALID_STAGE unless the
-    current location is in Stage 2 (confirm arrival first). 409 ATTEMPTS_EXHAUSTED if no attempt
-    is left. 413 FILE_TOO_LARGE over the size limit. 415 UNSUPPORTED_MEDIA_TYPE for a file that
-    isn't a readable JPEG or PNG, or has more than 25 megapixels (by default). 404 NOT_FOUND for
-    another student's game. 403 FORBIDDEN_ROLE for an admin, ACCOUNT_DISABLED for a disabled
-    account. 429 RATE_LIMITED over 10 uploads a minute (by default), refused files included.
+    for the expiry limit (24 hours by default), which is expired; also when the game ended while
+    the photo was being read. 409 INVALID_STAGE unless the current location is in Stage 2
+    (confirm arrival first). 409 ATTEMPTS_EXHAUSTED if no attempt is left. 409
+    UPLOAD_IN_PROGRESS (with Retry-After) while this key, or another photo of the location, is
+    still being read. 409 STATE_CHANGED if the location was shuffled while the photo was being
+    read. 503 OCR_BUSY (with Retry-After) if reading the photo took too long. 422
+    IDEMPOTENCY_KEY_REUSED for a key already sent with another file, VALIDATION_ERROR for a
+    malformed key. 413 FILE_TOO_LARGE over the size limit. 415 UNSUPPORTED_MEDIA_TYPE for a
+    file that isn't a readable JPEG or PNG, or has more than 25 megapixels (by default). 404
+    NOT_FOUND for another student's game. 403 FORBIDDEN_ROLE for an admin, ACCOUNT_DISABLED
+    for a disabled account. 429 RATE_LIMITED over 10 uploads a minute (by default), refused
+    files included.
     """
-    return play(lambda: _check_photo(user.id, game_id, photo, db), user, db)
+    begun = play(lambda: begin_photo(user.id, game_id, photo.file, idempotency_key, db), user, db)
+    if isinstance(begun, PhotoReplay):
+        return JSONResponse(begun.body)
+    try:
+        reading = read_sign(begun.photo, begun.accepted_answers)
+        body = play(
+            lambda: finish_photo(user.id, game_id, begun, reading, _response_body, db), user, db
+        )
+    except Exception:
+        _release(begun, db)
+        raise
+    return JSONResponse(body)
 
 
-def _check_photo(student_id: UUID, game_id: UUID, photo: UploadFile, db: Session) -> PhotoResponse:
-    location = lock_photo_location(student_id, game_id, db)
-    decision = verify_photo(photo.file, location.accepted_answers_snapshot)
-    matched = decision.result == PhotoResult.MATCH
-    progress = finish_photo_location(student_id, game_id, location.id, matched, db)
-    # The game and the location stay locked from the first call to this one, so the location is
-    # still in Stage 2: finish returns None only when another request changed it meanwhile.
-    if progress is None:  # pragma: no cover (unreachable while the rows are locked)
-        raise RuntimeError("The location left Stage 2 while it was locked")
-    summary = None
-    if progress.game_state == SessionState.COMPLETED:
-        # the last location is finished, so the game is over: its summary, in this transaction
-        summary = get_summary(student_id, game_id, db)
-    return _response(decision, progress, summary, db)
+def _release(upload: PhotoUpload, db: Session) -> None:
+    """Release the attempt of an upload that got no result, in a new transaction, after rolling
+    back what the failed step wrote."""
+    db.rollback()
+    release_photo(upload, db)
+    db.commit()
 
 
-def _response(
-    decision: Decision, progress: PhotoProgress, summary: GameSummary | None, db: Session
-) -> PhotoResponse:
+def _response_body(outcome: PhotoOutcome) -> dict[str, Any]:
+    """The JSON body for a counted result; game stores it for replays."""
+    progress = outcome.progress
     finished = progress.status != LocationStatus.VERIFYING
     following = progress.next_location
-    return PhotoResponse(
-        result=decision.result,
+    response = PhotoResponse(
+        result=outcome.result,
         attempt=progress.attempts_used,
         attempts_remaining=progress.attempts_left,
         feedback=[
-            FeedbackResponse(
-                code=code,
-                audio_url=get_audio_service().feedback_audio_url(code, progress.language, db),
-            )
-            for code in _feedback_codes(decision, progress)
+            FeedbackResponse(code=phrase.code, audio_url=phrase.audio_url)
+            for phrase in outcome.feedback
         ],
         location_result=(
             LocationResultResponse(status=progress.status, points_awarded=progress.points_awarded)
@@ -174,17 +206,6 @@ def _response(
             if following is None
             else NextLocationResponse.model_validate(following, from_attributes=True)
         ),
-        summary=None if summary is None else summary_response(summary),
+        summary=None if outcome.summary is None else summary_response(outcome.summary),
     )
-
-
-def _feedback_codes(decision: Decision, progress: PhotoProgress) -> list[FeedbackCode]:
-    """The photo's phrase (VERIFY_EXHAUSTED alone when the last attempt failed the location),
-    then SESSION_COMPLETE if that finished the game."""
-    if progress.status == LocationStatus.FAILED:
-        codes = [FeedbackCode.VERIFY_EXHAUSTED]
-    else:
-        codes = [decision.feedback_code]
-    if progress.game_state == SessionState.COMPLETED:
-        codes.append(FeedbackCode.SESSION_COMPLETE)
-    return codes
+    return response.model_dump(mode="json")
