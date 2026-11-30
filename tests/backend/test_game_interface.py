@@ -216,6 +216,7 @@ def test_a_class_change_is_not_committed_when_ending_the_games_fails(
     make_class: Callable[..., Class],
     make_class_staff: Callable[..., ClassStaff],
     make_enrollment: Callable[..., ClassEnrollment],
+    make_game_session: Callable[..., GameSession],
     auth_headers: Callable[[User], dict[str, str]],
     method: str,
     path: str,
@@ -224,9 +225,12 @@ def test_a_class_change_is_not_committed_when_ending_the_games_fails(
     owner, school_class = make_user(role=UserRole.STAFF), make_class()
     make_class_staff(school_class, owner)
     student = make_user(current_class_id=school_class.id)
-    make_enrollment(student, school_class)
+    enrollment = make_enrollment(student, school_class)
+    game = make_game_session(student, class_id=school_class.id)
     url = path.format(class_id=school_class.id, student_id=student.id)
     headers = auth_headers(student if as_student else owner)
+    # so a later rollback of the request savepoint keeps this setup
+    db.commit()
     # spy on Session.commit itself: transaction_calls also counts the savepoint that
     # archive_class releases while locking, which isn't a commit of the request
     commits: list[str] = []
@@ -245,3 +249,21 @@ def test_a_class_change_is_not_committed_when_ending_the_games_fails(
         client.request(method, url, headers=headers)
 
     assert commits == []
+    # the request session closes on failure; a new session sees only what was committed
+    db.rollback()
+    with Session(bind=db.connection(), join_transaction_mode="create_savepoint") as fresh:
+        kept_enrollment = fresh.get(ClassEnrollment, enrollment.id)
+        kept_student = fresh.get(User, student.id)
+        kept_class = fresh.get(Class, school_class.id)
+        kept_game = fresh.get(GameSession, game.id)
+        assert kept_enrollment is not None
+        assert kept_enrollment.is_active is True
+        assert kept_enrollment.end_reason is None
+        assert kept_enrollment.left_at is None
+        assert kept_student is not None
+        assert kept_student.current_class_id == school_class.id
+        assert kept_class is not None
+        assert kept_class.archived_at is None
+        assert kept_game is not None
+        assert kept_game.state == SessionState.ACTIVE
+        assert kept_game.end_reason is None
