@@ -43,10 +43,13 @@ AN_HOUR_AGO = NOW - timedelta(hours=1)
 CLOCK = ("app.game.photo", "app.game.control", "app.game.status")
 
 
-def jpeg() -> bytes:
-    """A small plain photo that passes the file checks."""
+def jpeg(colour: str = "white", camera: str | None = None) -> bytes:
+    """A small plain photo that passes the file checks; `camera` is written as its EXIF Make
+    tag."""
+    exif = Image.Exif()
+    exif.update({} if camera is None else {0x010F: camera})
     data = io.BytesIO()
-    Image.new("RGB", (64, 48), "white").save(data, "JPEG")
+    Image.new("RGB", (64, 48), colour).save(data, "JPEG", exif=exif)
     return data.getvalue()
 
 
