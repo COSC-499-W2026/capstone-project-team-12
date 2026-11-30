@@ -26,6 +26,7 @@ from app.content.clue_audio import UPLOAD_PROVIDER
 from app.db import DB_CONNECT_ARGS, get_db
 from app.engagement import daily_challenges
 from app.errors import AppError, ErrorCode
+from app.game.sessions import session_idle_limit
 from app.main import create_app
 from app.models.accounts import ClassStaff, User
 from app.models.audit import AuditEvent
@@ -45,6 +46,7 @@ from app.models.enums import (
     Language,
     LocationStatus,
     PointsSourceType,
+    SessionEndReason,
     SessionState,
     UserRole,
 )
@@ -440,7 +442,12 @@ def make_enrollment(
 
 @pytest.fixture
 def make_game_session(db: Session, make_user: Callable[..., User]) -> Callable[..., GameSession]:
-    """An active Practice game in Japanese at difficulty 1, for a new student unless given one."""
+    """An active Practice game in Japanese at difficulty 1, for a new student unless given one.
+
+    A finished game ends at completed_at, else last_activity_at (plus the idle limit if it
+    expired), unless ended_at is given (the same rule the migration used for games that had
+    already ended).
+    """
 
     def make(student: User | None = None, **fields: Any) -> GameSession:
         values: dict[str, Any] = {
@@ -448,6 +455,12 @@ def make_game_session(db: Session, make_user: Callable[..., User]) -> Callable[.
             "target_language": Language.JA,
             "difficulty": Difficulty.BASIC,
         }
+        if fields.get("state") in (SessionState.COMPLETED, SessionState.ABANDONED):
+            values["ended_at"] = (
+                fields.get("completed_at") or fields.get("last_activity_at") or datetime.now(UTC)
+            )
+            if fields.get("end_reason") == SessionEndReason.EXPIRED:
+                values["ended_at"] += session_idle_limit()
         return _add(db, GameSession(**(values | fields)))
 
     return make

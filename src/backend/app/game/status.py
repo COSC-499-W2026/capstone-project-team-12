@@ -105,7 +105,9 @@ def expire_if_idle(game: GameSession, db: Session) -> None:
     # the idle condition is checked again in the UPDATE, so a game another request has just
     # played isn't expired
     where = [GameSession.id == game.id, idle_condition(now, limit)]
-    abandon_sessions(SessionEndReason.EXPIRED, where, db)
+    abandon_sessions(
+        SessionEndReason.EXPIRED, where, db, ended_at=GameSession.last_activity_at + limit
+    )
     # reload even if this UPDATE changed nothing: the expire job or a quit may have ended the
     # game in the meantime, and the loaded copy would still say active or paused
     db.refresh(game)

@@ -106,9 +106,15 @@ def _check_no_open_game(student_id: UUID, db: Session) -> None:
     )
     if game is None:
         return
-    if not is_idle(game, datetime.now(UTC), session_idle_limit()):
+    limit = session_idle_limit()
+    if not is_idle(game, datetime.now(UTC), limit):
         raise game_already_open(game.id)
-    abandon_sessions(SessionEndReason.EXPIRED, [GameSession.id == game.id], db)
+    abandon_sessions(
+        SessionEndReason.EXPIRED,
+        [GameSession.id == game.id],
+        db,
+        ended_at=GameSession.last_activity_at + limit,
+    )
 
 
 def _create_game(

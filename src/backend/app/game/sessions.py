@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, select, update
+from sqlalchemy import ColumnElement, func, select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -65,6 +65,7 @@ def abandon_sessions(
     db: Session,
     *,
     last_activity_at: datetime | None = None,
+    ended_at: datetime | ColumnElement[datetime] | None = None,
 ) -> list[UUID]:
     """Abandon the open games that match `where` with `reason` and skip their unfinished
     locations (session_ended). Returns the ids of the games that ended.
@@ -74,14 +75,19 @@ def abandon_sessions(
     can't end every game. Points already earned stay.
 
     `last_activity_at` is for an end the student asked for (quit, reset): it is a game action, so
-    it becomes the last activity. The system reasons (CLASS_CLOSED, EXPIRED) leave it out and keep
-    the old value, since the student did nothing. Doesn't commit.
+    it becomes the last activity, and it is also the end time. The system reasons (CLASS_CLOSED,
+    EXPIRED) leave it out and keep the old value, since the student did nothing. `ended_at` is the
+    end time when it isn't `last_activity_at` or now, e.g. an expiry's last action plus the idle
+    limit. Doesn't commit.
     """
     if not where:
         raise ValueError("abandon_sessions needs at least one condition")
+    if ended_at is None:
+        ended_at = last_activity_at or datetime.now(UTC)
     values: dict[str, object] = {
         "state": SessionState.ABANDONED,
         "end_reason": reason,
+        "ended_at": ended_at,
         # set only while paused, so it has to be cleared
         "paused_at": None,
     }
@@ -127,7 +133,13 @@ def expire_idle_sessions(db: Session, *, batch_size: int) -> int:
     )
     if not batch:
         return 0
-    return len(abandon_sessions(SessionEndReason.EXPIRED, [GameSession.id.in_(batch)], db))
+    ended = abandon_sessions(
+        SessionEndReason.EXPIRED,
+        [GameSession.id.in_(batch)],
+        db,
+        ended_at=GameSession.last_activity_at + limit,
+    )
+    return len(ended)
 
 
 def end_open_sessions(class_id: UUID, db: Session, student_id: UUID | None = None) -> int:
@@ -136,12 +148,15 @@ def end_open_sessions(class_id: UUID, db: Session, student_id: UUID | None = Non
     All students' games when the class is archived, or one student's when they leave or are
     removed. The games become abandoned with end_reason class_closed, and their unfinished
     locations are skipped (session_ended). Points already earned stay, and so does
-    last_activity_at, since closing a class isn't something the student did. Doesn't commit.
+    last_activity_at, since closing a class isn't something the student did. A game that had
+    already been idle for the limit ends when it went idle, not at the close. Doesn't commit.
     """
     conditions = [GameSession.class_id == class_id]
     if student_id is not None:
         conditions.append(GameSession.student_id == student_id)
-    return len(abandon_sessions(SessionEndReason.CLASS_CLOSED, conditions, db))
+    idle_end = GameSession.last_activity_at + session_idle_limit()
+    ended_at = func.least(datetime.now(UTC), idle_end)
+    return len(abandon_sessions(SessionEndReason.CLASS_CLOSED, conditions, db, ended_at=ended_at))
 
 
 def archive_class_and_end_games(class_id: UUID, db: Session) -> None:
