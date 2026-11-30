@@ -163,9 +163,7 @@ def upload_photo(
         return JSONResponse(begun.body)
     try:
         reading = read_photo_sign(begun)
-        body = play(
-            lambda: finish_photo(user.id, game_id, begun, reading, _response_body, db), db
-        )
+        body = play(lambda: finish_photo(user.id, game_id, begun, reading, _response_body, db), db)
     except Exception:
         _release(begun, db)
         raise
