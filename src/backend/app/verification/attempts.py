@@ -168,9 +168,10 @@ def record_result(
 
     None if the run timed out: its attempt was already released (`error`, by a request that
     read it after the timeout), or the run is past the timeout now and its attempt is released
-    here, flushed. The result is dropped either way and the attempt isn't counted, so the caller
-    commits (a release made here must stick) and answers both the same way. A run's attempt is
-    only ever finished by that run, so None never means its result was written.
+    here, flushed. The result is dropped either way and the attempt isn't counted, and the
+    caller answers both the same way. The release made here must stick: the caller commits it,
+    or rolls back and releases the attempt again with `discard` in a new transaction. A run's
+    attempt is only ever finished by that run, so None never means its result was written.
 
     The caller has locked the game and the attempt's location, and checked that the location is
     still in Stage 2; the game counts the attempt in the same transaction. Flushed; doesn't
@@ -204,9 +205,10 @@ def discard(pending: PendingAttempt, db: Session) -> None:
     """Release the run's attempt without a result: `error`, so it is not counted and its number
     and key can be used again (spec: a server error, or a late result that is dropped).
 
-    For a run whose location left Stage 2 during OCR, call it after locking the game and the
-    location; after a server error, in a new transaction. An attempt that no longer belongs to
-    the run is left as it is. Flushed; doesn't commit.
+    For a run whose location left Stage 2 during OCR, call it either in the same transaction,
+    after locking the game and the location, or after rolling that transaction back, in a new
+    one (as after a server error). An attempt that no longer belongs to the run is left as it
+    is. Flushed; doesn't commit.
     """
     attempt = _locked_run(pending, db)
     if attempt is not None:
