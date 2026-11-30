@@ -1,17 +1,27 @@
 """Finishing a location with a photo, the game side (A10; spec Stage 2; DFD 2.0 process 2.6).
 
-The photo route calls `lock_photo_location` before the photo is read and `finish_photo_location`
-with the result. Verification reads the photo and never imports game; game owns every change to
-the game and its locations: the attempt count, the final status, scoring through
-`score_finalized_location` and the next location through `move_on`.
+Game owns the photo flow and every rule in it: the lock order, the Idempotency-Key replay, which
+result counts, scoring and moving on, the summary and the feedback phrases. It reaches the photo
+and its attempt record through `verification.interface`; verification never imports game.
 
-Lock order, as everywhere: the user, then the game, then the location. Both functions lock the
-user first, because scoring needs that lock and the route may call both in one transaction:
-taking it only when finishing would put it after the game, the reverse of start and reset.
+The spec's two transactions, with OCR between them and no lock held while it runs (A10 plan
+3.3). The route calls each phase once, through `game.interface`, and commits after it:
+`begin_photo` (a replay, or a new attempt reserved), OCR (`verification.interface.read_sign`),
+then `finish_photo` (the result counted and its response stored). If anything fails after the
+reservation, the route rolls back and calls `release_photo` in a new transaction. Until the
+route moves to the phases (A10 p7d), it calls `lock_photo_location` and `finish_photo_location`
+in one transaction.
+
+Lock order, as everywhere: the user, then the game, then the location (then its attempt). Every
+step locks the user first, because scoring needs that lock: taking it only when finishing would
+put it after the game, the reverse of start and reset.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from hashlib import sha256
+from typing import IO, Any
 from uuid import UUID
 
 from sqlalchemy import select
@@ -19,13 +29,31 @@ from sqlalchemy.orm import Session
 
 from app.engagement.interface import EngagementResult
 from app.errors import AppError, ErrorCode
-from app.game.control import lock_open_game, session_not_active
+from app.game.control import lock_game, lock_open_game, session_not_active
 from app.game.current_location import CurrentLocation, attempts_left, describe
-from app.game.progress import current_row, move_on, wrong_stage
+from app.game.progress import current_row, game_changed, move_on, wrong_stage
 from app.game.scoring import score_finalized_location
-from app.models.enums import Language, LocationStatus, SessionState
-from app.models.game import SessionLocation
+from app.game.summary import GameSummary, summary_of
+from app.models.enums import FeedbackCode, Language, LocationStatus, PhotoResult, SessionState
+from app.models.game import GameSession, SessionLocation
+from app.services.audio import get_audio_service
 from app.services.locks import lock_user
+from app.verification.interface import (
+    Decision,
+    PendingAttempt,
+    PreparedPhoto,
+    SignReading,
+    discard,
+    find_replay,
+    prepare_photo,
+    read_photo,
+    record_result,
+    reserve_attempt,
+    save_response,
+)
+
+# Retry-After of the 503 for a run past the timeout (A10 plan Q12, proposed)
+OCR_RETRY_AFTER_SECONDS = 5
 
 
 @dataclass(frozen=True)
@@ -42,6 +70,147 @@ class PhotoProgress:
     next_location: CurrentLocation | None
     game_state: SessionState
     language: Language  # the game's, for the feedback phrases
+
+
+@dataclass(frozen=True)
+class PhotoReplay:
+    """An upload sent again with its Idempotency-Key: the response its first upload got."""
+
+    body: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class PhotoUpload:
+    """A new upload after `begin_photo`: its reserved attempt and what OCR needs. Still valid
+    after the commit."""
+
+    pending: PendingAttempt
+    location_id: UUID
+    accepted_answers: tuple[str, ...]
+    photo: PreparedPhoto
+
+
+@dataclass(frozen=True)
+class FeedbackPhrase:
+    """A feedback phrase to play, and its audio link in the game's language."""
+
+    code: FeedbackCode
+    audio_url: str
+
+
+@dataclass(frozen=True)
+class PhotoOutcome:
+    """A counted photo result, for the photo response. Never an answer, a room or OCR text."""
+
+    result: PhotoResult
+    progress: PhotoProgress
+    # in the order they are played
+    feedback: tuple[FeedbackPhrase, ...]
+    # the game summary once this photo completed the game; else None
+    summary: GameSummary | None
+
+
+def begin_photo(
+    student_id: UUID, game_id: UUID, photo: IO[bytes], key: str | None, db: Session
+) -> PhotoReplay | PhotoUpload:
+    """Phase 1 of a photo upload: the replay of `key`, or the reserved attempt of a new photo.
+
+    With a key, the game is locked in any state and the key is looked up before any state check
+    (spec Stage 2), so an upload is replayed even after its location or game finished. A replay
+    changes nothing.
+
+    A new upload is a game action: checked as in `lock_photo_location`, then the photo is
+    re-encoded and saved and its attempt reserved (`processing`). The caller has checked the
+    key's format. Errors: those of `lock_photo_location`, `read_photo` (413, 415),
+    `find_replay` and `reserve_attempt` (422, 409). Flushed; doesn't commit.
+
+    The file is read and hashed before any lock, so no lock waits on the upload, but a refused
+    file is raised where it is checked: with a key, after the game lookup and before the key's
+    (which needs the SHA-256); without one, after the state checks (the spec's order).
+    """
+    read = _read(photo)
+    if key is not None:
+        lock_user(student_id, db)
+        lock_game(student_id, game_id, db)
+        replayed = find_replay(game_id, key, _checked(read)[1], db)
+        if replayed is not None:
+            # stored with the result; only the purge job (not built yet) would clear it
+            if replayed.response_json is None:  # pragma: no cover
+                raise RuntimeError("A finished photo attempt has no stored response")
+            return PhotoReplay(replayed.response_json)
+    location = lock_photo_location(student_id, game_id, db)
+    data, sha = _checked(read)
+    prepared = prepare_photo(data)
+    pending = reserve_attempt(location, key, sha, prepared, db)
+    answers = tuple(location.accepted_answers_snapshot)
+    return PhotoUpload(pending, location.id, answers, prepared)
+
+
+def _read(photo: IO[bytes]) -> tuple[bytes, str] | AppError:
+    """The checked file (`read_photo`) and its SHA-256 as hex, or the error that refused it."""
+    try:
+        data = read_photo(photo)
+    except AppError as refused:
+        return refused
+    return data, sha256(data).hexdigest()
+
+
+def _checked(read: tuple[bytes, str] | AppError) -> tuple[bytes, str]:
+    """The file and its SHA-256 from `_read`, or its refusal raised."""
+    if isinstance(read, AppError):
+        raise read
+    return read
+
+
+def release_photo(upload: PhotoUpload, db: Session) -> None:
+    """Release the attempt of an upload that got no result, so it isn't counted and its number
+    and key can be used again. Call it in a new transaction, after rolling back the failed one.
+    An attempt its run no longer owns is left as it is. Flushed; doesn't commit."""
+    discard(upload.pending, db)
+
+
+def finish_photo(
+    student_id: UUID,
+    game_id: UUID,
+    upload: PhotoUpload,
+    reading: SignReading,
+    respond: Callable[[PhotoOutcome], dict[str, Any]],
+    db: Session,
+) -> dict[str, Any]:
+    """Phase 2 of a photo upload: count the OCR result and return the response body.
+
+    The photographed location is locked again by id, and the result is written to its attempt
+    (`record_result`) before it is counted (as in `finish_photo_location`), so only the run that
+    owns the attempt is counted, once. `respond` turns the outcome into the JSON-ready body,
+    which is stored for replays and returned.
+
+    409 STATE_CHANGED if the location left Stage 2 during OCR (shuffled, A9); 409
+    SESSION_NOT_ACTIVE if the game ended meanwhile (or expired: the caller commits); 503
+    OCR_BUSY (with Retry-After) if the run is past the timeout. The first and last are proposed
+    (A10 plan Q2): the spec only says the result is dropped. Nothing is counted then, and the
+    caller rolls back (except SESSION_NOT_ACTIVE) and calls `release_photo` in a new
+    transaction, which also redoes a release `record_result` made here. Flushed; doesn't commit.
+    """
+    game, row = _lock_photographed_location(student_id, game_id, upload.location_id, db)
+    if row is None:
+        raise game_changed(game)
+    attempt = record_result(upload.pending, reading, db)
+    if attempt is None:
+        raise AppError(
+            ErrorCode.OCR_BUSY,
+            "Reading the photo took too long. Try again in a moment.",
+            headers={"Retry-After": str(OCR_RETRY_AFTER_SECONDS)},
+        )
+    progress = _count_result(game, row, reading.decision.result == PhotoResult.MATCH, db)
+    # the last location is finished, so the game is over: its summary, in this transaction
+    summary = summary_of(game, db) if progress.game_state == SessionState.COMPLETED else None
+    phrases = tuple(
+        FeedbackPhrase(code, get_audio_service().feedback_audio_url(code, progress.language, db))
+        for code in _feedback_codes(reading.decision, progress)
+    )
+    body = respond(PhotoOutcome(reading.decision.result, progress, phrases, summary))
+    save_response(attempt, body, db)
+    return body
 
 
 def lock_photo_location(student_id: UUID, game_id: UUID, db: Session) -> SessionLocation:
@@ -84,6 +253,15 @@ def finish_photo_location(
     ended meanwhile is 409 SESSION_NOT_ACTIVE. A result arriving isn't something the student
     did, so last_activity_at stays. Flushed; doesn't commit.
     """
+    game, row = _lock_photographed_location(student_id, game_id, session_location_id, db)
+    return None if row is None else _count_result(game, row, matched, db)
+
+
+def _lock_photographed_location(
+    student_id: UUID, game_id: UUID, session_location_id: UUID, db: Session
+) -> tuple[GameSession, SessionLocation | None]:
+    """The game, locked, and the location the photo was taken of, locked, or None if it is no
+    longer in Stage 2. Locks the user first (see the module docstring)."""
     lock_user(student_id, db)
     game = lock_open_game(student_id, game_id, db)
     row = db.scalar(
@@ -93,7 +271,26 @@ def finish_photo_location(
         .execution_options(populate_existing=True)
     )
     if row is None or row.status != LocationStatus.VERIFYING:
-        return None
+        return game, None
+    return game, row
+
+
+def _feedback_codes(decision: Decision, progress: PhotoProgress) -> list[FeedbackCode]:
+    """The photo's phrase (VERIFY_EXHAUSTED alone when the last attempt failed the location),
+    then SESSION_COMPLETE if that finished the game."""
+    if progress.status == LocationStatus.FAILED:
+        codes = [FeedbackCode.VERIFY_EXHAUSTED]
+    else:
+        codes = [decision.feedback_code]
+    if progress.game_state == SessionState.COMPLETED:
+        codes.append(FeedbackCode.SESSION_COMPLETE)
+    return codes
+
+
+def _count_result(
+    game: GameSession, row: SessionLocation, matched: bool, db: Session
+) -> PhotoProgress:
+    """Count a result at a location in Stage 2, locked with its game in this transaction."""
     now = datetime.now(UTC)
     row.attempts_used += 1
     if matched:

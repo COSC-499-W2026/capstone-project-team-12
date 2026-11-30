@@ -23,6 +23,14 @@ with its locations.
 clear_positions: deleting (anonymising) an account clears the GPS positions kept in its games.
 
 record_clue_play: POST /games/{id}/clue-plays counts one play of the current location's clue.
+
+begin_photo, finish_photo, release_photo: POST /games/{id}/verification/photo's two phases and
+the clean-up when the photo gets no result (A10; spec Stage 2). begin_photo returns a PhotoReplay
+(the stored response of a repeated Idempotency-Key) or a PhotoUpload (the reserved attempt and
+what OCR needs). finish_photo counts the OCR result and hands the route a PhotoOutcome (its
+PhotoProgress and FeedbackPhrases) to build the response body from; game stores that body for
+replays. The route commits after each call. Stage: the photo response names the next location's
+stage.
 """
 
 from datetime import UTC, datetime
@@ -32,8 +40,19 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.game.clue_plays import record_clue_play
+from app.game.current_location import Stage
 from app.game.export import list_games_for_export
 from app.game.history import list_history
+from app.game.photo import (
+    FeedbackPhrase,
+    PhotoOutcome,
+    PhotoProgress,
+    PhotoReplay,
+    PhotoUpload,
+    begin_photo,
+    finish_photo,
+    release_photo,
+)
 from app.game.sessions import (
     abandon_sessions,
     expire_idle_sessions,
@@ -45,14 +64,23 @@ from app.models.enums import SessionEndReason
 from app.models.game import OPEN_SESSION_STATES, GameSession, SessionLocation
 
 __all__ = [
+    "FeedbackPhrase",
+    "PhotoOutcome",
+    "PhotoProgress",
+    "PhotoReplay",
+    "PhotoUpload",
+    "Stage",
+    "begin_photo",
     "clear_positions",
     "end_open_sessions",
     "expire_idle_sessions",
+    "finish_photo",
     "get_open_session_id",
     "list_games_for_export",
     "list_history",
     "record_clue_play",
     "refuse_if_game_open",
+    "release_photo",
 ]
 
 
