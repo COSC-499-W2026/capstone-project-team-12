@@ -12,9 +12,12 @@ from sqlalchemy.orm import Session
 
 from app.accounts.anonymise import anonymise_user
 from app.accounts.class_staff import (
+    PendingInvitation,
     accept_invitation,
     class_role,
+    decline_invitation,
     invite_assistant,
+    list_invitations,
     remove_assistant,
 )
 from app.accounts.export import UserExport, export_user
@@ -46,6 +49,9 @@ __all__ = [
     "invite_assistant",
     "remove_assistant",
     "accept_invitation",
+    "decline_invitation",
+    "PendingInvitation",
+    "list_invitations",
     "export_user",
     "UserExport",
     "anonymise_user",
