@@ -5,9 +5,13 @@ The positive tests have content at the same 30 locations in every difficulty of 
 so a game that took a clue of another difficulty or language would show. They play in Korean,
 not the fixtures' default Japanese, so falling back to the default would show too. Which
 locations a Basic game draws (one building) belongs to #434 and is not tested here.
+
+A clue saved at difficulty 4 is Test Case 2 on the content side, and
+test_content_locations_api.py::test_unknown_difficulty_or_language_is_422 checks it.
 """
 
 from collections.abc import Callable
+from http import HTTPStatus
 from typing import Any
 from uuid import UUID
 
@@ -19,17 +23,16 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.errors import ErrorCode
+from app.game.progress import LIVE
 from app.models.accounts import User
-from app.models.content import AudioAsset, Clue, Location
+from app.models.content import AudioAsset, Clue
 from app.models.engagement import Class, ClassEnrollment
-from app.models.enums import Difficulty, Language, SkipReason, UserRole
+from app.models.enums import Difficulty, Language, SkipReason
 from app.models.game import GameSession, SessionLocation
 from app.services.storage import get_storage_service
 
 URL = "/api/v1/games"
 LANGUAGES = (Language.JA, Language.KO)
-# rows a shuffle replaced stay in the game, but are no longer played
-LIVE = SessionLocation.skip_reason.is_distinct_from(SkipReason.SHUFFLED)
 
 Send = Callable[..., Response]
 AssertPlays = Callable[[Response, Language, Difficulty], UUID]
@@ -87,7 +90,7 @@ def assert_plays(
         return db.scalars(query.where(LIVE)).one()
 
     def check(response: Response, language: Language, difficulty: Difficulty) -> UUID:
-        assert response.status_code in (200, 201), response.text
+        assert response.status_code in (HTTPStatus.OK, HTTPStatus.CREATED), response.text
         body = response.json()
         game = db.get_one(GameSession, UUID(body["session_id"]))
         assert (game.target_language, game.difficulty) == (language, difficulty)
@@ -118,7 +121,7 @@ def test_a_game_plays_the_clues_of_the_difficulty_picked(
 
     game_id = assert_plays(started, Language.KO, difficulty)
     status = send(student, "GET", f"/{game_id}")
-    assert status.status_code == 200, status.text
+    assert status.status_code == HTTPStatus.OK, status.text
     assert status.json()["difficulty"] == difficulty
     assert_plays(send(student, "GET", f"/{game_id}/current-location"), Language.KO, difficulty)
 
@@ -138,7 +141,7 @@ def test_a_shuffle_and_a_reset_keep_the_difficulty(
 
     shuffled = send(student, "POST", f"/{game_id}/shuffle", {"shuffles_used": 0})
 
-    assert shuffled.status_code == 200, shuffled.text
+    assert shuffled.status_code == HTTPStatus.OK, shuffled.text
     assert (shuffled.json()["shuffles_used"], shuffled.json()["difficulty"]) == (1, difficulty)
     # every location was unfinished, so all of them were drawn again
     assert shuffled_rows(game_id, db) == get_settings().locations_per_game
@@ -178,27 +181,8 @@ def test_a_difficulty_other_than_1_2_or_3_is_422_and_starts_no_game(
 
     response = send(student, "POST", body={"difficulty": difficulty, "language": "ja"})
 
-    assert_error(response, 422, ErrorCode.VALIDATION_ERROR)
+    assert_error(response, HTTPStatus.UNPROCESSABLE_ENTITY, ErrorCode.VALIDATION_ERROR)
     details = response.json()["error"]["details"]
     assert [(detail["in"], detail["field"]) for detail in details] == [("body", "difficulty")]
     games = select(func.count()).where(GameSession.student_id == student.id)
     assert db.scalar(games) == 0
-
-
-def test_a_clue_at_difficulty_4_is_422_and_saves_no_clue(
-    client: TestClient,
-    auth_headers: Callable[[User], dict[str, str]],
-    db: Session,
-    make_user: Callable[..., User],
-    make_location: Callable[..., Location],
-    assert_error: Callable[..., None],
-) -> None:
-    manager = make_user(role=UserRole.STAFF, can_manage_content=True)
-    location = make_location()
-    path = f"/api/v1/content/locations/{location.id}/clues/4/ja"
-
-    response = client.put(path, json={"text": "yon"}, headers=auth_headers(manager))
-
-    assert_error(response, 422, ErrorCode.VALIDATION_ERROR)
-    clues = select(func.count()).where(Clue.location_id == location.id)
-    assert db.scalar(clues) == 0
