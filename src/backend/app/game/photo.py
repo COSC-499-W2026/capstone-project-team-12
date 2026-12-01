@@ -8,9 +8,7 @@ The spec's two transactions, with OCR between them and no lock held while it run
 3.3). The route calls each phase once, through `game.interface`, and commits after it:
 `begin_photo` (a replay, or a new attempt reserved), OCR (`verification.interface.read_sign`),
 then `finish_photo` (the result counted and its response stored). If anything fails after the
-reservation, the route rolls back and calls `release_photo` in a new transaction. Until the
-route moves to the phases (A10 p7d), it calls `lock_photo_location` and `finish_photo_location`
-in one transaction.
+reservation, the route rolls back and calls `release_photo` in a new transaction.
 
 Lock order, as everywhere: the user, then the game, then the location (then its attempt). Every
 step locks the user first, because scoring needs that lock: taking it only when finishing would
@@ -179,10 +177,11 @@ def finish_photo(
 ) -> dict[str, Any]:
     """Phase 2 of a photo upload: count the OCR result and return the response body.
 
-    The photographed location is locked again by id, and the result is written to its attempt
-    (`record_result`) before it is counted (as in `finish_photo_location`), so only the run that
-    owns the attempt is counted, once. `respond` turns the outcome into the JSON-ready body,
-    which is stored for replays and returned.
+    The photographed location is locked again by id, not as the current one, because it may not
+    be current any more once the photo has been read. The result is written to its attempt
+    (`record_result`) before it is counted (`_count_result`), so only the run that owns the
+    attempt is counted, once. `respond` turns the outcome into the JSON-ready body, which is
+    stored for replays and returned.
 
     409 STATE_CHANGED if the location left Stage 2 during OCR (shuffled, A9); 409
     SESSION_NOT_ACTIVE if the game ended meanwhile (or expired: the caller commits); 503
@@ -237,31 +236,13 @@ def lock_photo_location(student_id: UUID, game_id: UUID, db: Session) -> Session
     return row
 
 
-def finish_photo_location(
-    student_id: UUID, game_id: UUID, session_location_id: UUID, matched: bool, db: Session
-) -> PhotoProgress | None:
-    """Apply a photo's result to the location it was taken of (spec Stage 2: MATCH, 6th attempt).
-
-    Every result uses an attempt. A match completes the location (100 points), and the
-    max_photo_attempts-th attempt without one fails it (0 points); a finished location is scored
-    and the game moves on, or is completed after its last location.
-
-    The location is locked by id, not as the current one, because it may not be current any
-    more once the photo has been read. If it is no longer in Stage 2 (a shuffle replaced it,
-    A9), returns None and changes nothing. A paused game still takes the result (A8) and stays
-    paused unless it is completed. The same lookup errors as lock_open_game, so a game that
-    ended meanwhile is 409 SESSION_NOT_ACTIVE. A result arriving isn't something the student
-    did, so last_activity_at stays. Flushed; doesn't commit.
-    """
-    game, row = _lock_photographed_location(student_id, game_id, session_location_id, db)
-    return None if row is None else _count_result(game, row, matched, db)
-
-
 def _lock_photographed_location(
     student_id: UUID, game_id: UUID, session_location_id: UUID, db: Session
 ) -> tuple[GameSession, SessionLocation | None]:
     """The game, locked, and the location the photo was taken of, locked, or None if it is no
-    longer in Stage 2. Locks the user first (see the module docstring)."""
+    longer in Stage 2 (a shuffle replaced it, A9, or a result already finished it). Locks the
+    user first (see the module docstring). The same lookup errors as `lock_open_game`, so a game
+    that ended meanwhile is 409 SESSION_NOT_ACTIVE."""
     lock_user(student_id, db)
     game = lock_open_game(student_id, game_id, db)
     row = db.scalar(
@@ -290,7 +271,15 @@ def _feedback_codes(decision: Decision, progress: PhotoProgress) -> list[Feedbac
 def _count_result(
     game: GameSession, row: SessionLocation, matched: bool, db: Session
 ) -> PhotoProgress:
-    """Count a result at a location in Stage 2, locked with its game in this transaction."""
+    """Count a result at a location in Stage 2, locked with its game in this transaction (spec
+    Stage 2: MATCH, 6th attempt).
+
+    Every result uses an attempt. A match completes the location (100 points), and the
+    max_photo_attempts-th attempt without one fails it (0 points); a finished location is scored
+    and the game moves on, or is completed after its last location. A paused game still takes
+    the result (A8) and stays paused unless it is completed. A result arriving isn't something
+    the student did, so last_activity_at stays. Flushed; doesn't commit.
+    """
     now = datetime.now(UTC)
     row.attempts_used += 1
     if matched:

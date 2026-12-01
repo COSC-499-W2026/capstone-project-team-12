@@ -1,7 +1,7 @@
 """The phases of a photo upload in game (A10 plan 3.3; spec Stage 2, "Retries and concurrency"):
 `begin_photo` replays a key or reserves an attempt, `finish_photo` counts the OCR result and
 stores the response, `release_photo` gives back an attempt that got no result. Counting itself
-is tested through finish_photo_location in test_photo_game.py.
+(scoring, moving on, the attempt limit) is tested in test_photo_game.py.
 """
 
 import io
@@ -280,23 +280,33 @@ def ended(game: GameSession, _upload: PhotoUpload, db: Session) -> None:
     quit_game(game.student_id, game.id, db)
 
 
+def counted_again(game: GameSession, upload: PhotoUpload, db: Session) -> None:
+    # the run is past the timeout, so the photo sent again takes over and finishes the location
+    past_timeout(game, upload, db)
+    finish(game, begin(game, db), db)
+
+
 @pytest.mark.parametrize(
     "case",
     [
         (shuffled, ErrorCode.STATE_CHANGED, None),
         (past_timeout, ErrorCode.OCR_BUSY, {"Retry-After": "5"}),
         (ended, ErrorCode.SESSION_NOT_ACTIVE, None),
+        # the late result must not count again or move the game on twice
+        (counted_again, ErrorCode.STATE_CHANGED, None),
     ],
-    ids=["shuffled", "past-timeout", "game-ended"],
+    ids=["shuffled", "past-timeout", "game-ended", "second-result"],
 )
 def test_a_result_the_game_cant_take_is_refused_and_counts_nothing(
     db: Session, verifying_game: Callable[..., GameSession], case: tuple[Any, ...]
 ) -> None:
     # `meanwhile` happens while OCR reads the photo
     meanwhile, code, headers = case
-    game = verifying_game()
+    game = verifying_game(locations=3)
     upload = begin(game, db, KEY)
     meanwhile(game, upload, db)
+    photographed = db.get_one(SessionLocation, upload.location_id)
+    before = (photographed.attempts_used, game.total_score, game.current_position)
 
     # as the route does: phase 2 rolled back on the refusal, then the attempt released
     phase_2 = db.begin_nested()
@@ -306,7 +316,7 @@ def test_a_result_the_game_cant_take_is_refused_and_counts_nothing(
     release_photo(upload, db)
 
     assert (error.value.code, error.value.headers) == (code, headers)
-    photographed = db.get_one(SessionLocation, upload.location_id)
     attempt = db.get_one(PhotoAttempt, upload.pending.id)
-    assert (photographed.attempts_used, game.total_score) == (0, 0)
+    assert (photographed.attempts_used, game.total_score, game.current_position) == before
+    assert before[:2] == ((1, 100) if meanwhile is counted_again else (0, 0))
     assert (attempt.status, attempt.response_json) == ("error", None)
