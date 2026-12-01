@@ -25,7 +25,7 @@ from app.api.v1 import verification as photo_route
 from app.config import get_settings
 from app.errors import STATUS, AppError, ErrorCode
 from app.game import photo as game_photo
-from app.game.interface import PhotoUpload, begin_photo, read_photo_sign
+from app.game.interface import PhotoUpload, begin_photo, finish_photo, read_photo_sign
 from app.models.enums import PhotoAttemptStatus, SessionState
 from app.models.game import GameSession
 from app.models.verification import PhotoAttempt
@@ -134,7 +134,6 @@ def test_the_place_is_given_back_before_the_result_is_counted(
 ) -> None:
     game = saved_game()
     ocr_reads(("SCI 333", 0.92))
-    finish_photo = photo_route.finish_photo
 
     def finish_once_the_place_is_free(*args: Any) -> Any:
         with ocr_queue.place():  # 503 OCR_BUSY if this upload still had the only place
@@ -160,9 +159,13 @@ def slot_taken(queue: OcrQueue) -> Iterator[None]:
     so an upload that waits for the slot too long fails the test instead of hanging it."""
     reading, finished = threading.Event(), threading.Event()
 
+    def read() -> None:
+        reading.set()
+        finished.wait(WAIT)
+
     def read_another_photo() -> None:
         with queue.place() as other:
-            other.read(lambda: (reading.set(), finished.wait(WAIT)), WAIT)
+            other.read(read, WAIT)
 
     threading.Thread(target=read_another_photo, daemon=True).start()
     assert reading.wait(WAIT)
