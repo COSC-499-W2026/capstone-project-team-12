@@ -289,20 +289,20 @@ def counted_again(game: GameSession, upload: PhotoUpload, db: Session) -> None:
 @pytest.mark.parametrize(
     "case",
     [
-        (shuffled, ErrorCode.STATE_CHANGED, None),
-        (past_timeout, ErrorCode.OCR_BUSY, {"Retry-After": "5"}),
-        (ended, ErrorCode.SESSION_NOT_ACTIVE, None),
+        (shuffled, ErrorCode.STATE_CHANGED, None, (0, 0)),
+        (past_timeout, ErrorCode.OCR_BUSY, {"Retry-After": "5"}, (0, 0)),
+        (ended, ErrorCode.SESSION_NOT_ACTIVE, None, (0, 0)),
         # the late result must not count again or move the game on twice
-        (counted_again, ErrorCode.STATE_CHANGED, None),
+        (counted_again, ErrorCode.STATE_CHANGED, None, (1, 100)),
     ],
     ids=["shuffled", "past-timeout", "game-ended", "second-result"],
 )
 def test_a_result_the_game_cant_take_is_refused_and_counts_nothing(
     db: Session, verifying_game: Callable[..., GameSession], case: tuple[Any, ...]
 ) -> None:
-    # `meanwhile` happens while OCR reads the photo
-    meanwhile, code, headers = case
-    game = verifying_game(locations=3)
+    # `meanwhile` happens while OCR reads the photo; `counted` is its attempts used and score
+    meanwhile, code, headers, counted = case
+    game = verifying_game()
     upload = begin(game, db, KEY)
     meanwhile(game, upload, db)
     photographed = db.get_one(SessionLocation, upload.location_id)
@@ -318,5 +318,5 @@ def test_a_result_the_game_cant_take_is_refused_and_counts_nothing(
     assert (error.value.code, error.value.headers) == (code, headers)
     attempt = db.get_one(PhotoAttempt, upload.pending.id)
     assert (photographed.attempts_used, game.total_score, game.current_position) == before
-    assert before[:2] == ((1, 100) if meanwhile is counted_again else (0, 0))
+    assert before[:2] == counted
     assert (attempt.status, attempt.response_json) == ("error", None)

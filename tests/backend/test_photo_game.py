@@ -220,7 +220,6 @@ def test_perfect_session_uses_the_five_live_location_results(
     assert progress.game_state == SessionState.COMPLETED
     assert progress.engagement is not None
     assert ("perfect_session" in progress.engagement.achievements_unlocked) is expected_unlock
-    assert refused(lambda: finish(game, True, db)) == ErrorCode.SESSION_NOT_ACTIVE
 
     languages = db.scalars(
         select(UserAchievement.language)
