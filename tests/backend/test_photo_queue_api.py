@@ -7,7 +7,6 @@ verification_fixtures.py; the queue's own limits and its Retry-After are tested 
 test_ocr_queue.py.
 """
 
-import io
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -20,17 +19,17 @@ from typing import Any
 import pytest
 from httpx2 import Response
 from sqlalchemy.orm import Session
-from verification_fixtures import AN_HOUR_AGO, attempts_of, jpeg, location_at, refused
+from verification_fixtures import AN_HOUR_AGO, attempts_of, location_at
 
 from app.api.v1 import verification as photo_route
-from app.config import get_settings
+from app.config import PHOTO_READ_SECONDS, get_settings
 from app.errors import STATUS, AppError, ErrorCode
 from app.game import photo as game_photo
-from app.game.interface import PhotoUpload, begin_photo, finish_photo, read_photo_sign
+from app.game.interface import begin_photo, finish_photo
 from app.models.enums import PhotoAttemptStatus, SessionState
 from app.models.game import GameSession
 from app.models.verification import PhotoAttempt
-from app.verification.ocr_queue import READ_SECONDS, OcrQueue
+from app.verification.ocr_queue import OcrQueue
 
 KEY = "queued-photo-1"
 WAIT = 5  # seconds another upload holds the only reading slot, at most
@@ -206,7 +205,7 @@ def slot_taken(queue: OcrQueue) -> Iterator[None]:
         finished.wait(WAIT)
 
     def read_another_photo() -> None:
-        with queue.place(monotonic() + READ_SECONDS + WAIT) as other:
+        with queue.place(monotonic() + PHOTO_READ_SECONDS + WAIT) as other:
             other.read(read)
 
     threading.Thread(target=read_another_photo, daemon=True).start()
@@ -227,7 +226,7 @@ def test_the_photo_is_read_in_a_reading_slot(
     seen: list[ErrorCode] = []
 
     def read_another_photo() -> None:  # while this photo is read: is the only slot taken?
-        with slot_and_waiting_place.place(monotonic() + READ_SECONDS + BRIEF) as other:
+        with slot_and_waiting_place.place(monotonic() + PHOTO_READ_SECONDS + BRIEF) as other:
             try:
                 other.read(list)
             except AppError as busy:
@@ -239,7 +238,7 @@ def test_the_photo_is_read_in_a_reading_slot(
     assert seen == [ErrorCode.OCR_BUSY]
 
 
-def test_an_upload_still_waiting_at_the_timeout_gives_up_and_its_release_is_committed(
+def test_an_upload_that_gets_no_slot_in_time_gives_up_and_its_release_is_committed(
     db: Session,
     send_photo: Callable[..., Response],
     saved_game: Callable[..., GameSession],
@@ -250,8 +249,9 @@ def test_an_upload_still_waiting_at_the_timeout_gives_up_and_its_release_is_comm
     monkeypatch: pytest.MonkeyPatch,
     request: pytest.FixtureRequest,
 ) -> None:
-    # leaves about a second to wait for a slot before a read could no longer end in time
-    monkeypatch.setenv("PHOTO_PROCESSING_TIMEOUT_SECONDS", str(READ_SECONDS + 1))
+    # the upload waits about a second for the slot, until a read could no longer end before its
+    # attempt times out (its place's deadline, from begin_photo), then gives up
+    monkeypatch.setenv("PHOTO_PROCESSING_TIMEOUT_SECONDS", str(PHOTO_READ_SECONDS + 1))
     get_settings.cache_clear()
     request.addfinalizer(get_settings.cache_clear)  # the next caller reads the restored env
     game = saved_game()
@@ -269,26 +269,3 @@ def test_an_upload_still_waiting_at_the_timeout_gives_up_and_its_release_is_comm
     row = location_at(game, 1, db)
     assert row.attempts_used == 0
     assert [attempt.status for attempt in attempts_of(row, db)] == [PhotoAttemptStatus.ERROR]
-
-
-def test_a_slot_is_waited_for_only_while_a_read_can_end_before_the_attempt_times_out(
-    db: Session,
-    verifying_game: Callable[..., GameSession],
-    ocr_reads: Callable[..., list[int]],
-    slot_and_waiting_place: OcrQueue,
-    stored_media_dir: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    game = verifying_game()
-    upload = begin_photo(game.student_id, game.id, io.BytesIO(jpeg()), None, db)
-    assert isinstance(upload, PhotoUpload)
-    reads = ocr_reads(("SCI 333", 0.92))
-    timeout = get_settings().photo_processing_timeout_seconds
-
-    with slot_taken(slot_and_waiting_place):
-        # the queue's clock moved on, so a read has to start within a moment to end in time
-        later = timeout - READ_SECONDS - BRIEF
-        monkeypatch.setattr("app.verification.ocr_queue.monotonic", lambda: monotonic() + later)
-        assert refused(lambda: read_photo_sign(upload)) == ErrorCode.OCR_BUSY
-
-    assert reads == []

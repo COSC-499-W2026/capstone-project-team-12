@@ -9,26 +9,23 @@ import threading
 from contextlib import ExitStack
 from math import inf
 from queue import Empty, SimpleQueue
+from time import monotonic
 
 import pytest
 
+from app.config import PHOTO_READ_SECONDS
 from app.errors import AppError, ErrorCode
 from app.verification import ocr_queue
-from app.verification.ocr_queue import (
-    MAX_RUNNING_READS,
-    MAX_WAITING_READS,
-    READ_SECONDS,
-    OcrQueue,
-)
+from app.verification.ocr_queue import MAX_RUNNING_READS, MAX_WAITING_READS, OcrQueue
 
 WAIT = 5.0  # seconds a thread that should get somewhere is given
 BRIEF = 0.2  # seconds a read that should be waiting is given to start anyway
 
 
 def within(seconds: float) -> float:
-    """A place's deadline that leaves its upload `seconds` to wait for a slot, on the queue's
-    clock (the test's `clock` where it has one)."""
-    return ocr_queue.monotonic() + READ_SECONDS + seconds
+    """A place's deadline that leaves its upload `seconds` to wait for a slot (not for tests
+    with a `clock`)."""
+    return monotonic() + PHOTO_READ_SECONDS + seconds
 
 
 def read_once(queue: OcrQueue) -> str:
@@ -184,7 +181,8 @@ def test_a_place_never_given_back_stops_counting_at_its_deadline(clock: Clock) -
         assert refused(queue).code == ErrorCode.OCR_BUSY  # it counts until its deadline
 
         clock.now = 10
-        assert read_once(queue) == "read"  # then a new upload gets the place
+        with queue.place(inf):  # then a new upload gets the place
+            pass
 
 
 def test_giving_back_a_place_past_its_deadline_frees_no_other_place(clock: Clock) -> None:
@@ -216,9 +214,9 @@ def test_a_read_starts_only_while_it_can_end_before_the_deadline(clock: Clock) -
     queue = OcrQueue()
     reads: list[str] = []
 
-    with queue.place(READ_SECONDS) as too_late, pytest.raises(AppError) as busy:
+    with queue.place(PHOTO_READ_SECONDS) as too_late, pytest.raises(AppError) as busy:
         too_late.read(lambda: reads.append("too late"))
-    with queue.place(READ_SECONDS + 0.1) as in_time:
+    with queue.place(PHOTO_READ_SECONDS + 0.1) as in_time:
         in_time.read(lambda: reads.append("in time"))
 
     assert (busy.value.code, reads) == (ErrorCode.OCR_BUSY, ["in time"])
