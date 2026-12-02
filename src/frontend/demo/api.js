@@ -94,6 +94,7 @@ export const api = {
   get: (path) => request("GET", path),
   post: (path, json) => request("POST", path, { json }),
   patch: (path, json) => request("PATCH", path, { json }),
+  del: (path) => request("DELETE", path),
   // photo uploads: `formData` holds the file under the field the route expects
   upload: (path, formData) => request("POST", path, { body: formData }),
   download: (path) => request("GET", path, { raw: true }),

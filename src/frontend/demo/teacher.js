@@ -34,8 +34,6 @@ export async function renderClasses() {
             event.preventDefault();
             busy(create, async () => {
               const result = await api.post("/teacher/classes", { name: name.value.trim(), semester: semester.value.trim(), language: language.value });
-              // the response has no code id, so this code can be shown but not deactivated
-              rememberCode(result.class_id, { id: null, code: result.access_code, expires_at: null, active: true });
               created.replaceChildren(
                 h("div", { class: "card stack" },
                   h("h2", {}, `${result.name} created`),
@@ -59,56 +57,24 @@ export async function renderClasses() {
   );
 }
 
-// The API can't list a class's codes yet, so the page remembers the ones made in this browser
-const CODES_KEY = "hunt-demo-access-codes";
-
-function savedCodes() {
-  try {
-    return JSON.parse(localStorage.getItem(CODES_KEY) || "{}");
-  } catch {
-    return {};
-  }
-}
-
-function saveCodes(all) {
-  try {
-    localStorage.setItem(CODES_KEY, JSON.stringify(all));
-  } catch {
-    // kept until the page reloads
-  }
-}
-
-function rememberCode(classId, code) {
-  const all = savedCodes();
-  all[classId] = [code, ...(all[classId] || [])];
-  saveCodes(all);
-}
-
-function markInactive(classId, codeId) {
-  const all = savedCodes();
-  for (const code of all[classId] || []) if (code.id === codeId) code.active = false;
-  saveCodes(all);
-}
-
-// The newest code large on screen, the others below; each active one with Deactivate
-function codeList(classId, redraw) {
-  const codes = savedCodes()[classId] || [];
-  if (!codes.length) return [h("p", { class: "muted" }, "No codes made in this browser yet.")];
-  return codes.map((code, i) => {
-    const deactivate = code.id && code.active ? h("button", { class: "btn ghost small" }, "Deactivate") : null;
+// The newest active code large on screen, the others below; each active one with Deactivate
+async function codeList(classId, archived, redraw) {
+  const codes = await api.get(`/teacher/classes/${classId}/access-codes`);
+  if (!codes.length) return [h("p", { class: "muted" }, "No access codes yet.")];
+  const newestActive = codes.find((code) => code.is_active);
+  return codes.map((code) => {
+    const deactivate = code.is_active && !archived ? h("button", { class: "btn ghost small" }, "Deactivate") : null;
     deactivate?.addEventListener("click", () => busy(deactivate, async () => {
       await api.patch(`/teacher/access-codes/${code.id}`);
-      markInactive(classId, code.id);
       toast(`${formatCode(code.code)} no longer works for new students`);
       redraw();
     }));
-    const note = !code.active
-      ? h("span", { class: "pill bad" }, "Deactivated")
-      : code.id
-        ? h("span", { class: "muted" }, code.expires_at ? `Expires ${formatDate(code.expires_at)}` : "")
-        : h("span", { class: "muted" }, "Made with the class; can't be deactivated here yet");
+    const uses = `${code.uses_count}${code.max_uses ? ` / ${code.max_uses}` : ""} used`;
+    const note = code.is_active
+      ? h("span", { class: "muted" }, `${uses} · expires ${formatDate(code.expires_at)}`)
+      : h("span", {}, h("span", { class: "pill bad" }, "Inactive"), h("span", { class: "muted", style: "margin-left: 6px" }, uses));
     return h("div", { class: "stack" },
-      i === 0 && code.active ? h("div", { class: "code" }, formatCode(code.code)) : h("b", {}, formatCode(code.code)),
+      code === newestActive ? h("div", { class: "code" }, formatCode(code.code)) : h("b", {}, formatCode(code.code)),
       h("div", { class: "row", style: "justify-content: space-between" }, note, deactivate),
     );
   });
@@ -130,18 +96,30 @@ export async function renderClass(id) {
     return go("/teach/classes");
   }
   const owner = info.staff_role === "owner";
+  const archived = Boolean(info.archived_at);
 
-  const codeArea = h("div", { class: "stack" });
-  const drawCodes = () => codeArea.replaceChildren(...codeList(id, drawCodes));
-  const newCode = h("button", { class: "btn" }, "Generate access code");
-  newCode.addEventListener("click", () => busy(newCode, async () => {
-    const code = await api.post(`/teacher/classes/${id}/access-codes`, {});
-    rememberCode(id, { id: code.id, code: code.code, expires_at: code.expires_at, active: true });
+  const codeArea = h("div", { class: "stack" }, h("p", { class: "muted" }, "Loading…"));
+  const drawCodes = () =>
+    codeList(id, archived, drawCodes).then((items) => codeArea.replaceChildren(...items), (error) => codeArea.replaceChildren(errorLine(error)));
+  const newCode = archived ? null : h("button", { class: "btn" }, "Generate access code");
+  newCode?.addEventListener("click", () => busy(newCode, async () => {
+    await api.post(`/teacher/classes/${id}/access-codes`, {});
     drawCodes();
   }));
   drawCodes();
 
-  const toggle = h("input", { type: "checkbox", checked: info.leaderboard_enabled, disabled: !owner });
+  // Archiving ends every enrolment and open game in the class; only the owner may do it
+  const archive = owner && !archived ? h("button", { class: "btn ghost" }, "Archive class") : null;
+  archive?.addEventListener("click", () => {
+    if (!confirm(`Archive ${info.name}? Students leave the class, open games end and the codes stop working. This can't be undone.`)) return;
+    busy(archive, async () => {
+      await api.post(`/teacher/classes/${id}/archive`, {});
+      toast(`${info.name} archived`);
+      renderClass(id);
+    });
+  });
+
+  const toggle = h("input", { type: "checkbox", checked: info.leaderboard_enabled, disabled: !owner || archived });
   toggle.addEventListener("change", () => busy(null, async () => {
     await api.patch(`/teacher/classes/${id}`, { leaderboard_enabled: toggle.checked });
     toast(toggle.checked ? "Leaderboard on" : "Leaderboard off");
@@ -159,11 +137,29 @@ export async function renderClass(id) {
   const analyticsArea = h("div", {}, h("p", { class: "muted" }, "Loading…"));
   const studentsArea = h("div", {}, h("p", { class: "muted" }, "Loading…"));
   const boardArea = h("div", {});
+  const cluePlaysArea = h("div", {});
+  const names = locationNames();
+
+  const showCluePlays = h("button", { class: "btn ghost" }, "Show clue plays");
+  showCluePlays.addEventListener("click", () => busy(showCluePlays, async () => {
+    const query = new URLSearchParams({ start_date: start.value, end_date: end.value, page_size: 100 });
+    const [page, rooms] = await Promise.all([api.get(`/teacher/classes/${id}/clue-plays?${query}`), names]);
+    cluePlaysArea.replaceChildren(cluePlaysView(page, rooms));
+  }));
+
+  const drawStudents = () =>
+    api.get(`/teacher/classes/${id}/students`).then(
+      (s) => studentsArea.replaceChildren(studentsView(s, owner && !archived ? { classId: id, redraw: drawStudents } : null)),
+      (error) => studentsArea.replaceChildren(errorLine(error)),
+    );
 
   mount(
     h("p", {}, h("a", { href: "#/teach/classes" }, "← My classes")),
     h("h1", {}, info.name),
-    h("p", { class: "muted" }, `${LANGUAGES[info.target_language]} · ${info.semester} · ${info.staff_role}`),
+    h("div", { class: "row", style: "justify-content: space-between" },
+      h("p", { class: "muted" }, `${LANGUAGES[info.target_language]} · ${info.semester} · ${info.staff_role}`),
+      archived ? h("span", { class: "pill warn" }, `Archived ${formatDate(info.archived_at)}`) : archive,
+    ),
     h("div", { class: "grid2" },
       h("div", { class: "card stack" }, h("h2", {}, "Access codes"), newCode, codeArea),
       h("div", { class: "card stack" },
@@ -176,14 +172,20 @@ export async function renderClass(id) {
     ),
     h("div", { class: "card" }, h("h2", {}, "Class analytics"), analyticsArea),
     h("div", { class: "card" }, h("h2", {}, "Students"), studentsArea),
+    h("div", { class: "card stack" },
+      h("h2", {}, "Clue plays"),
+      h("p", { class: "muted" }, "How often each student played each clue, for the dates above"),
+      showCluePlays,
+      cluePlaysArea,
+    ),
     h("div", {}, h("h2", {}, "Leaderboard"), boardArea),
   );
 
-  Promise.all([api.get(`/teacher/classes/${id}/analytics`), locationNames()]).then(
-    ([a, names]) => analyticsArea.replaceChildren(analyticsView(a, names)),
+  Promise.all([api.get(`/teacher/classes/${id}/analytics`), names]).then(
+    ([a, rooms]) => analyticsArea.replaceChildren(analyticsView(a, rooms)),
     (error) => analyticsArea.replaceChildren(errorLine(error)),
   );
-  api.get(`/teacher/classes/${id}/students`).then((s) => studentsArea.replaceChildren(studentsView(s)), (error) => studentsArea.replaceChildren(errorLine(error)));
+  drawStudents();
   api.get(`/classes/${id}/leaderboard?page_size=50`).then((b) => boardArea.replaceChildren(leaderboardTable(b.items)), (error) => boardArea.replaceChildren(errorLine(error)));
 }
 
@@ -196,8 +198,8 @@ function seconds(value) {
   return value < 60 ? `${Math.round(value)} s` : `${Math.round(value / 60)} min`;
 }
 
-// The analytics label is "Location {position}", which repeats across rooms; staff may read the
-// locations, so label each row by its room instead. Falls back to the API label if that fails.
+// Analytics and clue plays name locations by id only; staff may read the locations, so each row
+// shows its room. Falls back to the id if that fails.
 async function locationNames() {
   try {
     const locations = await api.get("/content/locations");
@@ -205,6 +207,10 @@ async function locationNames() {
   } catch {
     return new Map();
   }
+}
+
+function plays(value) {
+  return value === null || value === undefined ? "—" : value;
 }
 
 function analyticsView(a, names) {
@@ -215,13 +221,14 @@ function analyticsView(a, names) {
       h("div", { class: "stat" }, h("span", { class: "muted" }, "Success rate"), h("b", {}, t.finished ? percent(t.success_rate) : "—")),
       h("div", { class: "stat" }, h("span", { class: "muted" }, "Photo attempts"), h("b", {}, t.photo_attempts)),
       h("div", { class: "stat" }, h("span", { class: "muted" }, "Average time"), h("b", {}, seconds(t.average_time_seconds))),
+      h("div", { class: "stat" }, h("span", { class: "muted" }, "Average clue plays"), h("b", {}, plays(t.average_clue_plays))),
     ),
     h("div", { class: "table-wrap" },
       h("table", {},
-        h("thead", {}, h("tr", {}, ["Location", "Finished", "Completed", "Failed", "Success", "Photos", "Avg time", "GPS overrides", "Flagged"].map((c) => h("th", {}, c)))),
+        h("thead", {}, h("tr", {}, ["Location", "Finished", "Completed", "Failed", "Success", "Photos", "Avg time", "Avg clue plays", "GPS overrides", "Flagged"].map((c) => h("th", {}, c)))),
         h("tbody", {},
           a.locations.map((l) =>
-            h("tr", {}, [names.get(l.location_id) || l.label, l.finished, l.completed, l.failed, l.finished ? percent(l.success_rate) : "—", l.photo_attempts, seconds(l.average_time_seconds), l.gps_overrides, l.flagged_results].map((v) => h("td", {}, v))),
+            h("tr", {}, [names.get(l.location_id) || l.location_id, l.finished, l.completed, l.failed, l.finished ? percent(l.success_rate) : "—", l.photo_attempts, seconds(l.average_time_seconds), plays(l.average_clue_plays), l.gps_overrides, l.flagged_results].map((v) => h("td", {}, v))),
           ),
         ),
       ),
@@ -232,11 +239,13 @@ function analyticsView(a, names) {
 
 const SUGGESTION = { suggest_easier: "Try an easier level", suggest_harder: "Try a harder level" };
 
-function studentsView(students) {
+// `manage` (owner of an active class only) adds Remove and Restore to each row
+function studentsView(students, manage) {
   if (!students.length) return h("p", { class: "muted" }, "No students yet");
+  const columns = ["Student", "Points", "Sessions", "Completed", "Failed", "Success", "Clue plays", "Streak", "Last played", "Difficulty hints", "Flags"];
   return h("div", { class: "table-wrap" },
     h("table", {},
-      h("thead", {}, h("tr", {}, ["Student", "Points", "Sessions", "Completed", "Failed", "Success", "Streak", "Last played", "Difficulty hints", "Flags"].map((c) => h("th", {}, c)))),
+      h("thead", {}, h("tr", {}, [...columns, ...(manage ? [""] : [])].map((c) => h("th", {}, c)))),
       h("tbody", {},
         students.map((s) =>
           h("tr", {},
@@ -246,14 +255,48 @@ function studentsView(students) {
             h("td", {}, s.completed_locations),
             h("td", {}, s.failed_locations),
             h("td", {}, s.completed_locations + s.failed_locations ? percent(s.success_rate) : "—"),
+            h("td", {}, s.total_clue_plays),
             h("td", {}, `${s.streak_days} d`),
             h("td", {}, formatDate(s.last_activity_at)),
             h("td", {}, s.difficulty_hints.filter((d) => d.suggestion).map((d) => h("div", {}, `${DIFFICULTIES[d.difficulty]}: ${SUGGESTION[d.suggestion] || d.suggestion}`))),
             h("td", {}, s.flags.map((f) => h("span", { class: "pill bad" }, f))),
+            manage && h("td", {}, studentAction(s, manage)),
           ),
         ),
       ),
     ),
+  );
+}
+
+// An active student can be removed; one who isn't can be restored if a teacher removed them
+// (a student who left on their own gets 404, shown as the error)
+function studentAction(student, { classId, redraw }) {
+  const removing = student.is_active_enrollment;
+  const button = h("button", { class: "btn ghost small" }, removing ? "Remove" : "Restore");
+  button.addEventListener("click", () => {
+    if (removing && !confirm(`Remove ${student.username} from the class? Their open game in it ends.`)) return;
+    busy(button, async () => {
+      const path = `/teacher/classes/${classId}/students/${student.student_id}`;
+      await (removing ? api.del(path) : api.post(`${path}/restore`, {}));
+      toast(removing ? `${student.username} removed` : `${student.username} restored`);
+      redraw();
+    });
+  });
+  return button;
+}
+
+function cluePlaysView(page, names) {
+  if (!page.items.length) return h("p", { class: "muted" }, "No clue plays in these dates");
+  return h("div", { class: "table-wrap" },
+    h("table", {},
+      h("thead", {}, h("tr", {}, ["Student", "Game started", "Location", "Plays", "Result"].map((c) => h("th", {}, c)))),
+      h("tbody", {},
+        page.items.map((p) =>
+          h("tr", {}, [p.username, formatDate(p.game_started_at), names.get(p.location_id) || p.location_id, p.clue_plays, p.skip_reason ? `${p.result} (${p.skip_reason})` : p.result].map((v) => h("td", {}, v))),
+        ),
+      ),
+    ),
+    page.has_next_page && h("p", { class: "muted" }, `Showing the first ${page.items.length} of ${page.total}`),
   );
 }
 
