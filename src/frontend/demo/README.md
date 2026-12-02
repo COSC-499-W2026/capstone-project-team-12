@@ -55,7 +55,7 @@ Nothing to set up by hand. With `LOAD_DEMO_DATA=true` in `.env` (copy it from `.
 | `audio.js` | One queue for clue and feedback clips, so they never overlap | Mia |
 | `i18n.js` | Bilingual prompts and error messages (Japanese first, English underneath) | Mia |
 | `ui.js` | Small DOM helpers, toast, confirm dialog | Mia |
-| `app.js` | Routes (same paths as the spec, behind `#`), login, register, home, join a class, new game, leaderboard, history and personal statistics | Mia |
+| `app.js` | Routes (same paths as the spec, behind `#`), login, register, home, join a class, new game, leaderboard, history and personal statistics, profile (classes, leaving a class, Practice language, password), account menu | Mia |
 | `game.js` | Game screen: Stage 1 navigation, clue-play counts, arrival, pause, reset, quit, reward screen | Mia |
 | `teacher.js` | Teacher screens: classes, access codes, archive, settings, analytics, students (remove and restore), clue plays, participation CSV | Mia |
 | `photo.js` | Stage 2 camera, upload and OCR result. Currently a stub; the contract is at the top of the file | Eddy |

@@ -1,6 +1,6 @@
 import { api, signedIn, whenSignedOut } from "./api.js";
 import { renderGame, renderSummary } from "./game.js";
-import { badgeIcon } from "./icons.js";
+import { badgeIcon, uiIcon } from "./icons.js";
 import { renderClass, renderClasses } from "./teacher.js";
 import { bilingualBlock, busy, formatDate, h, mount, percent, showError, toast } from "./ui.js";
 
@@ -15,6 +15,7 @@ const ROUTES = [
   [/^\/play\/([\w-]+)$/, (id) => renderGame(id), "student"],
   [/^\/leaderboard$/, renderLeaderboard, "student"],
   [/^\/history$/, renderHistory, "student"],
+  [/^\/profile$/, renderProfile, "any"],
   [/^\/teach\/classes$/, renderClasses, "staff"],
   [/^\/teach\/classes\/([\w-]+)$/, (id) => renderClass(id), "staff"],
 ];
@@ -54,17 +55,38 @@ function renderNav(p) {
   const links =
     p.role === "staff"
       ? [h("a", { href: "#/teach/classes" }, "Classes")]
-      : [h("a", { href: "#/home" }, "Home"), h("a", { href: "#/leaderboard" }, "Leaderboard"), h("a", { href: "#/history" }, "History")];
-  nav.replaceChildren(
-    ...links,
-    h("button", {
-      onclick: async () => {
-        await api.logout();
-        profile = null;
-        go("/login");
-      },
-    }, "Log out"),
+      : [
+          h("a", { href: "#/home", "aria-label": "Home", title: "Home" }, uiIcon("home")),
+          h("a", { href: "#/leaderboard" }, "Leaderboard"),
+          h("a", { href: "#/history" }, "History"),
+        ];
+  nav.replaceChildren(...links, accountMenu(p));
+}
+
+// The account icon opens a small menu: the profile page and Log out
+function accountMenu(p) {
+  const menu = h("div", { class: "menu", hidden: true },
+    h("p", { class: "menu-name" }, p.username),
+    h("a", { href: "#/profile" }, "Profile"),
+    h("button", { onclick: logOut }, "Log out"),
   );
+  const toggle = h("button", { "aria-label": "Account", title: "Account", "aria-haspopup": "menu" }, uiIcon("account"));
+  toggle.addEventListener("click", (event) => {
+    event.stopPropagation();
+    menu.hidden = !menu.hidden;
+  });
+  return h("div", { class: "account" }, toggle, menu);
+}
+
+// Any click outside the toggle, a menu item included, closes the menu
+document.addEventListener("click", () => {
+  for (const menu of document.querySelectorAll("#nav .menu")) menu.hidden = true;
+});
+
+async function logOut() {
+  await api.logout();
+  profile = null;
+  go("/login");
 }
 
 async function route() {
@@ -86,7 +108,7 @@ async function route() {
     const match = path.match(pattern);
     if (!match) continue;
     if (area === "public") return go(homeFor(p));
-    if (area !== (p.role === "staff" ? "staff" : "student")) return go(homeFor(p));
+    if (area !== "any" && area !== (p.role === "staff" ? "staff" : "student")) return go(homeFor(p));
     return render(...match.slice(1));
   }
   go(homeFor(p));
@@ -184,7 +206,10 @@ async function renderHome() {
   }
   const levelSpan = stats && stats.points_to_next_level !== null ? stats.total_points + stats.points_to_next_level : null;
   mount(
-    h("h1", {}, `Hi, ${p.username}`),
+    h("div", { class: "row page-head" },
+      h("h1", {}, `Hi, ${p.username}`),
+      h("button", { class: "btn ghost small", onclick: () => go("/join") }, "Join a class"),
+    ),
     h("div", { class: "card" },
       classSwitcher(p, openGame),
       stats &&
@@ -200,13 +225,10 @@ async function renderHome() {
         ),
     ),
     openGame
-      ? h("button", { class: "btn big", onclick: () => go(`/play/${openGame.session_id}`) }, "Resume game")
-      : h("button", { class: "btn big", onclick: () => go("/play/new") }, "Start a game"),
+      ? h("button", { class: "btn big home-play", onclick: () => go(`/play/${openGame.session_id}`) }, "Resume game")
+      : h("button", { class: "btn big home-play", onclick: () => go("/play/new") }, "Start a game"),
     stats && challengesCard(stats.daily_challenges),
     achievements && allBadgesCard(achievements),
-    h("div", { class: "row", style: "margin-top: 14px" },
-      h("button", { class: "btn ghost", onclick: () => go("/join") }, "Join a class"),
-    ),
   );
 }
 
@@ -328,11 +350,14 @@ function allBadgesCard(achievements) {
           ? `Earned ${formatDate(a.unlocked_at)}`
           : a.progress
             ? `${Math.min(a.progress.current, a.progress.required)} / ${a.progress.required}`
-            : condition;
-        return h("div", { class: a.unlocked ? "badge" : "badge locked", title: condition },
+            : "Locked";
+        // the condition shows on hover, or on tap on a phone
+        const toggle = (event) => event.currentTarget.classList.toggle("open");
+        return h("div", { class: a.unlocked ? "badge" : "badge locked", tabindex: 0, onclick: toggle },
           badgeIcon(a.achievement_key),
           h("b", {}, name),
           h("span", { class: "muted" }, detail),
+          condition && h("span", { class: "badge-tip", role: "tooltip" }, condition),
         );
       }),
     ),
@@ -430,17 +455,27 @@ async function renderNewGame() {
   );
 }
 
-async function renderLeaderboard() {
+async function renderLeaderboard(classId) {
   const p = await me(true);
-  if (!p.current_class_id) {
+  if (!p.classes.length) {
     mount(h("h1", {}, "Leaderboard"), h("p", { class: "card muted" }, "Join a class to see its leaderboard."));
     return;
   }
+  // the current class by default; a student in several classes can look at any of them
+  const shown = p.classes.find((c) => c.id === classId) || p.classes.find((c) => c.id === p.current_class_id) || p.classes[0];
+  const picker = p.classes.length > 1
+    ? h("select", { "aria-label": "Class" }, p.classes.map((c) => h("option", { value: c.id, selected: c.id === shown.id }, c.name)))
+    : null;
+  picker?.addEventListener("change", () => renderLeaderboard(picker.value));
+  const head = h("div", { class: "stack", style: "gap: 4px; margin-bottom: 14px" },
+    h("h1", { style: "margin-bottom: 0" }, "Leaderboard"),
+    picker || h("p", { class: "muted" }, `${shown.name} · ${LANGUAGES[shown.language]}`),
+  );
   try {
-    const board = await api.get(`/classes/${p.current_class_id}/leaderboard?page_size=50`);
-    mount(h("h1", {}, "Leaderboard"), leaderboardTable(board.items));
+    const board = await api.get(`/classes/${shown.id}/leaderboard?page_size=50`);
+    mount(head, leaderboardTable(board.items));
   } catch (error) {
-    mount(h("h1", {}, "Leaderboard"));
+    mount(head);
     showError(error);
   }
 }
@@ -504,3 +539,112 @@ function statisticsCard(rows) {
   );
 }
 
+// ---- /profile: account details, the student's classes, the Practice language and the password
+
+async function renderProfile() {
+  const p = await me(true);
+  let openGame = null;
+  if (p.role !== "staff") {
+    try {
+      openGame = await api.get("/games/current");
+    } catch (error) {
+      if (error.status !== 404) showError(error);
+    }
+  }
+  mount(
+    h("h1", {}, "Profile"),
+    h("div", { class: "card stack" },
+      h("h2", {}, "Account"),
+      h("div", { class: "facts" },
+        h("span", { class: "muted" }, "Username"), h("b", {}, p.username),
+        h("span", { class: "muted" }, "Email"), h("b", {}, p.email),
+        h("span", { class: "muted" }, "Role"), h("b", {}, p.role),
+      ),
+    ),
+    p.role !== "staff" && classesCard(p, openGame),
+    p.role !== "staff" && practiceCard(p, openGame),
+    passwordCard(),
+    h("button", { class: "btn ghost", onclick: logOut }, "Log out"),
+  );
+}
+
+function classesCard(p, openGame) {
+  const locked = Boolean(openGame);
+  const rows = p.classes.map((c) => {
+    const current = c.id === p.current_class_id;
+    const play = h("button", { class: "btn ghost small", disabled: locked }, "Play in this class");
+    play.addEventListener("click", () => busy(play, async () => {
+      await api.patch("/me/profile", { current_class_id: c.id });
+      toast(`Playing in ${c.name}`);
+      renderProfile();
+    }));
+    const leave = h("button", { class: "btn ghost small" }, "Leave");
+    leave.addEventListener("click", () => {
+      if (!confirm(`Leave ${c.name}? Your open game in this class ends. You can join again with an access code.`)) return;
+      busy(leave, async () => {
+        await api.post(`/me/classes/${c.id}/leave`, {});
+        toast(`You left ${c.name}`);
+        renderProfile();
+      });
+    });
+    return h("div", { class: "row class-row" },
+      h("div", { class: "stack", style: "gap: 2px; margin-right: auto" },
+        h("b", {}, c.name),
+        h("span", { class: "muted" }, `${LANGUAGES[c.language]} · joined ${formatDate(c.joined_at)}`),
+      ),
+      current ? h("span", { class: "pill ok" }, "Playing here") : play,
+      leave,
+    );
+  });
+  return h("div", { class: "card stack" },
+    h("div", { class: "row", style: "justify-content: space-between" },
+      h("h2", { style: "margin: 0" }, "My classes"),
+      h("button", { class: "btn ghost small", onclick: () => go("/join") }, "Join a class"),
+    ),
+    rows.length ? rows : h("p", { class: "muted" }, "You aren't in a class. Ask your teacher for an access code."),
+    locked && h("p", { class: "muted" }, "Finish or quit your game to switch classes."),
+  );
+}
+
+function practiceCard(p, openGame) {
+  const locked = Boolean(openGame);
+  const language = h("select", { disabled: locked, "aria-label": "Practice language" },
+    Object.entries(LANGUAGES).map(([value, name]) => h("option", { value, selected: value === (p.preferred_language || "ja") }, name)),
+  );
+  const practice = h("button", { class: "btn ghost small", disabled: locked }, p.current_class_id ? "Play Practice" : "Save");
+  practice.addEventListener("click", () => busy(practice, async () => {
+    await api.patch("/me/profile", { current_class_id: null, preferred_language: language.value });
+    toast(`Playing Practice in ${LANGUAGES[language.value]}`);
+    renderProfile();
+  }));
+  return h("div", { class: "card stack" },
+    h("h2", {}, "Practice"),
+    h("p", { class: "muted" }, "Practice games count for your own level and badges, not for a class."),
+    h("div", { class: "row" }, language, practice, !p.current_class_id && h("span", { class: "pill ok" }, "Playing Practice")),
+  );
+}
+
+function passwordCard() {
+  const current = h("input", { type: "password", required: true, autocomplete: "current-password" });
+  const next = h("input", { type: "password", required: true, autocomplete: "new-password", minlength: 8 });
+  const again = h("input", { type: "password", required: true, autocomplete: "new-password" });
+  const submit = h("button", { class: "btn", type: "submit" }, "Change password");
+  return h("form", {
+    class: "card stack",
+    onsubmit: (event) => {
+      event.preventDefault();
+      if (next.value !== again.value) return toast("The new passwords don't match");
+      busy(submit, async () => {
+        await api.post("/me/password", { current_password: current.value, new_password: next.value });
+        event.target.reset();
+        toast("Password changed. Other devices are signed out.");
+      });
+    },
+  },
+    h("h2", {}, "Password"),
+    h("label", {}, "Current password", current),
+    h("label", {}, "New password (8 or more characters, a capital and a number)", next),
+    h("label", {}, "New password again", again),
+    submit,
+  );
+}
