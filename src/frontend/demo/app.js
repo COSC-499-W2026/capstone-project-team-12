@@ -89,8 +89,25 @@ async function logOut() {
   go("/login");
 }
 
+// Pages opened from an email link, signed in or not; each reads the token from the link
+const LINK_PAGES = {
+  "/forgot-password": () => renderForgotPassword(),
+  "/reset-password": (token) => renderNewPassword(token, "/auth/reset-password", "Reset your password"),
+  "/set-password": (token) => renderNewPassword(token, "/auth/set-password", "Set your password"),
+  "/verify-email": (token) => renderVerifyEmail(token),
+};
+
+// Email links point at /reset-password?token=... (APP_BASE_URL); the page routes behind #
+if (LINK_PAGES[location.pathname] && location.search) {
+  history.replaceState(null, "", `/#${location.pathname}${location.search}`);
+}
+
 async function route() {
-  const path = location.hash.slice(1) || "/";
+  const [path, query] = (location.hash.slice(1) || "/").split("?");
+  if (LINK_PAGES[path]) {
+    if (!signedIn()) renderNav(null);
+    return LINK_PAGES[path](new URLSearchParams(query).get("token"));
+  }
   if (!signedIn()) {
     renderNav(null);
     if (path === "/register") return renderRegister();
@@ -140,8 +157,72 @@ function renderLogin() {
         });
       },
     }, h("label", {}, "Email", email), h("label", {}, "Password", password), submit),
+    h("p", { class: "muted" }, h("a", { href: "#/forgot-password" }, "Forgot your password?")),
     h("p", { class: "muted" }, "No account yet? ", h("a", { href: "#/register" }, "Register")),
   );
+}
+
+// The API gives the same answer whether or not the address has an account
+function renderForgotPassword() {
+  const email = h("input", { type: "email", required: true, autocomplete: "username" });
+  const submit = h("button", { class: "btn big", type: "submit" }, "Send reset link");
+  const sent = h("div", {});
+  mount(
+    h("h1", {}, "Forgot your password?"),
+    h("form", {
+      class: "card stack",
+      onsubmit: (event) => {
+        event.preventDefault();
+        busy(submit, async () => {
+          await api.post("/auth/forgot-password", { email: email.value.trim() });
+          sent.replaceChildren(
+            h("p", { class: "card" }, "If this email has an account, a reset link is on its way. It works for one hour."),
+          );
+        });
+      },
+    }, h("label", {}, "Email", email), submit),
+    sent,
+    h("p", { class: "muted" }, h("a", { href: "#/login" }, "Back to log in")),
+  );
+}
+
+// Reset (from the reset email) and set (from the new-staff email) take the same form
+function renderNewPassword(token, path, title) {
+  const password = h("input", { type: "password", required: true, autocomplete: "new-password", minlength: 8 });
+  const again = h("input", { type: "password", required: true, autocomplete: "new-password" });
+  const submit = h("button", { class: "btn big", type: "submit" }, "Save password");
+  mount(
+    h("h1", {}, title),
+    token
+      ? h("form", {
+          class: "card stack",
+          onsubmit: (event) => {
+            event.preventDefault();
+            if (password.value !== again.value) return toast("The passwords don't match");
+            busy(submit, async () => {
+              await api.post(path, { token, new_password: password.value });
+              toast("Password saved. Log in with it now.");
+              go("/login");
+            });
+          },
+        },
+          h("label", {}, "New password (8 or more characters, a capital and a number)", password),
+          h("label", {}, "New password again", again),
+          submit,
+        )
+      : h("p", { class: "card muted" }, "This link has no token. Open the link from the email again."),
+  );
+}
+
+async function renderVerifyEmail(token) {
+  mount(h("h1", {}, "Verify your email"), h("p", { class: "card muted" }, "Checking the link…"));
+  try {
+    await api.post("/auth/verify-email", { token });
+    mount(h("h1", {}, "Email verified"), h("p", { class: "card" }, "Thanks, your email address is verified."),
+      h("a", { class: "btn", href: signedIn() ? "#/home" : "#/login" }, "Continue"));
+  } catch (error) {
+    mount(h("h1", {}, "Verify your email"), h("p", { class: "card muted" }, error.message || "This link doesn't work any more."));
+  }
 }
 
 function renderRegister() {

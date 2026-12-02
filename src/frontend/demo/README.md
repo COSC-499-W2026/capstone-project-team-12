@@ -44,7 +44,7 @@ Nothing to set up by hand. With `LOAD_DEMO_DATA=true` in `.env` (copy it from `.
 
 **Voices.** The clue and feedback recordings are made with VOICEVOX:春日部つむぎ.
 
-- **Emails** (verification, password reset) go to Mailpit at http://localhost:8025, not to real inboxes. Login doesn't need a verified email.
+- **Emails** (verification, password reset) go to Mailpit at http://localhost:8025, not to real inboxes. Their links open this page on the laptop (`APP_BASE_URL`, http://localhost:5173 by default). Login doesn't need a verified email.
 
 ## Files
 
@@ -55,7 +55,7 @@ Nothing to set up by hand. With `LOAD_DEMO_DATA=true` in `.env` (copy it from `.
 | `audio.js` | One queue for clue and feedback clips, so they never overlap | Mia |
 | `i18n.js` | Bilingual prompts and error messages (Japanese first, English underneath) | Mia |
 | `ui.js` | Small DOM helpers, toast, confirm dialog | Mia |
-| `app.js` | Routes (same paths as the spec, behind `#`), login, register, home, join a class, new game, leaderboard, history and personal statistics, profile (classes, leaving a class, Practice language, password), account menu | Mia |
+| `app.js` | Routes (same paths as the spec, behind `#`), login, register, forgot and reset password and the other email-link pages, home, join a class, new game, leaderboard, history and personal statistics, profile (classes, leaving a class, Practice language, password), account menu | Mia |
 | `game.js` | Game screen: Stage 1 navigation, clue-play counts, arrival, pause, reset, quit, reward screen | Mia |
 | `teacher.js` | Teacher screens: classes, access codes, archive, settings, analytics, students (remove and restore), clue plays, participation CSV | Mia |
 | `photo.js` | Stage 2 camera, upload and OCR result. Currently a stub; the contract is at the top of the file | Eddy |
