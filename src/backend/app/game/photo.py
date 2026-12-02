@@ -91,12 +91,11 @@ class PhotoUpload:
     location_id: UUID
     accepted_answers: tuple[str, ...]
     photo: PreparedPhoto
+    # its deadline is when the attempt times out, a moment after the processing timeout from
+    # its created_at (counted from begin_photo, which runs after its transaction began)
     place: OcrPlace
     # holds the place until `read_photo_sign` gives it back
     queue_place: ExitStack
-    # time.monotonic() when the attempt times out, a moment after the processing timeout from
-    # its created_at (counted from begin_photo, which runs after its transaction began)
-    read_by: float
 
 
 @dataclass(frozen=True)
@@ -140,7 +139,9 @@ def begin_photo(
     place is taken after every check and the re-encoding, so a replay or a refused file never
     gets OCR_BUSY, and before the reservation, so OCR_BUSY saves no photo and uses no attempt.
     Another photo of the location still being read (409 UPLOAD_IN_PROGRESS) is found after it,
-    so with a full queue that upload gets OCR_BUSY instead.
+    so with a full queue that upload gets OCR_BUSY instead. The place's deadline is when the
+    attempt times out. It is given back by `read_photo_sign`; if the caller never gets the
+    upload (its commit failed), it stops counting at that deadline.
     """
     started = monotonic()
     read = _read(photo)
@@ -156,28 +157,26 @@ def begin_photo(
     location = lock_photo_location(student_id, game_id, db)
     data, sha = _checked(read)
     prepared = prepare_photo(data)
+    read_by = started + get_settings().photo_processing_timeout_seconds
     with ExitStack() as held:
-        place = held.enter_context(get_ocr_queue().place())
+        place = held.enter_context(get_ocr_queue().place(read_by))
         pending = reserve_attempt(location, key, sha, prepared, db)
         queue_place = held.pop_all()  # given back by read_photo_sign
     answers = tuple(location.accepted_answers_snapshot)
-    read_by = started + get_settings().photo_processing_timeout_seconds
-    return PhotoUpload(pending, location.id, answers, prepared, place, queue_place, read_by)
+    return PhotoUpload(pending, location.id, answers, prepared, place, queue_place)
 
 
 def read_photo_sign(upload: PhotoUpload) -> SignReading:
     """Between the phases, outside any transaction: OCR reads the photo of a new upload once one
     of the queue's reading slots is free. The upload's queue place is given back either way.
 
-    503 OCR_BUSY (with Retry-After) if no slot is free before the upload's attempt times out:
-    its result would be dropped then, so the photo isn't read. Time in the queue counts toward
-    the timeout. The caller then releases the attempt (`release_photo`).
+    503 OCR_BUSY (with Retry-After) if no slot is free while a read could still end before the
+    upload's attempt times out: its result would be dropped then, so the photo isn't read. Time
+    in the queue counts toward the timeout. The caller then releases the attempt
+    (`release_photo`).
     """
     with upload.queue_place:
-        return upload.place.read(
-            lambda: read_sign(upload.photo, upload.accepted_answers),
-            max(upload.read_by - monotonic(), 0),
-        )
+        return upload.place.read(lambda: read_sign(upload.photo, upload.accepted_answers))
 
 
 def _read(photo: IO[bytes]) -> tuple[bytes, str] | AppError:
