@@ -692,6 +692,7 @@ dialog.report .row {
 }
 
 .badge {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -708,7 +709,110 @@ dialog.report .row {
   height: 32px;
 }
 
-.badge.locked {
+.badge.locked > :not(.badge-tip) {
   opacity: 0.45;
   filter: grayscale(1);
+}
+
+.badge {
+  cursor: pointer;
+}
+
+.badge-tip {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  width: max-content;
+  max-width: 180px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--night);
+  color: var(--on-night);
+  font-size: 0.8rem;
+  line-height: 1.3;
+}
+
+.badge:hover .badge-tip,
+.badge.open .badge-tip {
+  display: block;
+}
+
+/* home: the greeting with Join a class beside it, and room below the play button */
+.page-head {
+  justify-content: space-between;
+  margin: 8px 0 16px;
+}
+
+.page-head h1 {
+  margin: 0 auto 0 0;
+}
+
+.home-play {
+  margin-bottom: 14px;
+}
+
+/* top bar: icon links and the account menu */
+.ui-icon {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
+}
+
+.ui-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% - 4px);
+  right: 12px;
+  z-index: 6;
+  display: grid;
+  min-width: 160px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: 0 8px 24px oklch(0% 0 0 / 0.2);
+}
+
+.menu[hidden] {
+  display: none;
+}
+
+#nav .menu a,
+#nav .menu button {
+  color: var(--ink);
+  text-align: left;
+}
+
+#nav .menu a:hover,
+#nav .menu button:hover {
+  background: var(--paper);
+}
+
+.menu-name {
+  margin: 4px 8px 6px;
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+/* profile */
+.facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 16px;
+}
+
+.facts b {
+  overflow-wrap: anywhere;
+}
+
+.class-row {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
 }
