@@ -4,6 +4,8 @@ create-admin command, run by hand once at setup.
 python -m app.cli send-emails
 python -m app.cli expire-sessions
 python -m app.cli create-admin --email admin@example.com --username admin
+python -m app.cli load-demo-data
+python -m app.cli play-demo-games
 """
 
 import argparse
@@ -14,6 +16,7 @@ from getpass import getpass
 from app.accounts.interface import AdminExistsError, create_first_admin
 from app.config import get_settings
 from app.db import SessionLocal
+from app.demo_data import load_demo_data, play_demo_games
 from app.errors import AppError
 from app.game.interface import expire_idle_sessions
 from app.services.email_sender import SendReport, send_due_emails
@@ -77,12 +80,14 @@ def create_admin(email: str, username: str) -> int:
 
 # the scheduled jobs; each one takes no arguments
 COMMANDS = {"send-emails": send_emails, "expire-sessions": expire_sessions}
+# demo branch only: no-ops unless LOAD_DEMO_DATA is true (app/demo_data.py)
+DEMO_COMMANDS = {"load-demo-data": load_demo_data, "play-demo-games": play_demo_games}
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in sorted(COMMANDS):
+    for name in sorted(COMMANDS | DEMO_COMMANDS):
         commands.add_parser(name)
     admin = commands.add_parser("create-admin", help="create the first admin account")
     admin.add_argument("--email", required=True)
@@ -91,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if args.command == "create-admin":
         return create_admin(args.email, args.username)
-    return COMMANDS[args.command]()
+    return (COMMANDS | DEMO_COMMANDS)[args.command]()
 
 
 if __name__ == "__main__":
