@@ -716,22 +716,25 @@ function passwordCard() {
   const next = h("input", { type: "password", required: true, autocomplete: "new-password", minlength: 8 });
   const again = h("input", { type: "password", required: true, autocomplete: "new-password" });
   const submit = h("button", { class: "btn", type: "submit" }, "Change password");
-  return h("form", {
-    class: "card stack",
+  // collapsed until the student opens it, so the profile stays short on a phone
+  const form = h("form", {
+    class: "stack",
     onsubmit: (event) => {
       event.preventDefault();
       if (next.value !== again.value) return toast("The new passwords don't match");
       busy(submit, async () => {
         await api.post("/me/password", { current_password: current.value, new_password: next.value });
         event.target.reset();
+        panel.open = false;
         toast("Password changed. Other devices are signed out.");
       });
     },
   },
-    h("h2", {}, "Password"),
     h("label", {}, "Current password", current),
     h("label", {}, "New password (8 or more characters, a capital and a number)", next),
     h("label", {}, "New password again", again),
     submit,
   );
+  const panel = h("details", { class: "card collapsible" }, h("summary", {}, "Change password"), form);
+  return panel;
 }
