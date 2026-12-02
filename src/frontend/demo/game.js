@@ -127,11 +127,26 @@ async function freshClueUrl() {
 function startClue() {
   session.clueStarted = true;
   audio.play(clueUrl(), freshClueUrl, "clue");
+  countCluePlay();
   draw();
 }
 
 function replayClue() {
   audio.play(clueUrl(), freshClueUrl, "clue");
+  countCluePlay();
+}
+
+// Every play counts for the teacher's clue-play report; a failed count never stops the audio
+async function countCluePlay() {
+  const s = session;
+  try {
+    await api.post(`/games/${s.id}/clue-plays`, { position: s.loc.position, shuffles_used: s.status.shuffles_used });
+  } catch (error) {
+    console.warn(error);
+    if (error.code === "STATE_CHANGED" && s === session) {
+      [s.status, s.loc] = await Promise.all([api.get(`/games/${s.id}`), api.get(`/games/${s.id}/current-location`)]);
+    }
+  }
 }
 
 // Report audio problem (spec, Audio): the dialog as specified, always in English. The backend
