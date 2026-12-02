@@ -2,7 +2,7 @@ import { api, signedIn, whenSignedOut } from "./api.js";
 import { renderGame, renderSummary } from "./game.js";
 import { badgeIcon } from "./icons.js";
 import { renderClass, renderClasses } from "./teacher.js";
-import { bilingualBlock, busy, formatDate, h, mount, showError, toast } from "./ui.js";
+import { bilingualBlock, busy, formatDate, h, mount, percent, showError, toast } from "./ui.js";
 
 // Routes follow the spec's route table, behind a hash so one page serves them all
 const ROUTES = [
@@ -23,7 +23,6 @@ export const DIFFICULTIES = { 1: "Basic", 2: "Advancing", 3: "Challenging" };
 // The demo content has clues for difficulty 1 only
 const DEMO_DIFFICULTIES = [1];
 export const LANGUAGES = { ja: "Japanese", zh: "Chinese", fr: "French", de: "German", ko: "Korean", es: "Spanish" };
-const CLASS_LANG_KEY = "hunt-demo-class-languages";
 
 let profile = null;
 
@@ -36,33 +35,9 @@ export async function me(refresh = false) {
   return profile;
 }
 
-// What this browser remembers about each class it joined: { language, joined_at }
-function joinedClasses() {
-  try {
-    const known = JSON.parse(localStorage.getItem(CLASS_LANG_KEY) || "{}");
-    // older entries stored only the language
-    for (const [id, value] of Object.entries(known)) {
-      if (typeof value === "string") known[id] = { language: value, joined_at: null };
-    }
-    return known;
-  } catch {
-    return {};
-  }
-}
-
-function rememberClassLanguage(classId, language) {
-  const known = joinedClasses();
-  known[classId] = { language, joined_at: new Date().toISOString() };
-  try {
-    localStorage.setItem(CLASS_LANG_KEY, JSON.stringify(known));
-  } catch {
-    // not kept across reloads then
-  }
-}
-
 // The language the student plays in: the current class's, else the Practice language
 export function playLanguage(p) {
-  return (p.current_class_id && joinedClasses()[p.current_class_id]?.language) || p.preferred_language || "ja";
+  return p.classes.find((c) => c.id === p.current_class_id)?.language || p.preferred_language || "ja";
 }
 
 function homeFor(p) {
@@ -235,19 +210,8 @@ async function renderHome() {
   );
 }
 
-// Class switcher (spec: profile): the student's classes and Practice. The API gives only class
-// ids, so a class is labelled by the language and join date remembered when it was joined here.
-function classLabel(id, index, known) {
-  const info = known[id];
-  if (!info) return `Class ${index + 1}`;
-  const joined = info.joined_at
-    ? ` · joined ${new Date(info.joined_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
-    : "";
-  return `${LANGUAGES[info.language]}${joined}`;
-}
-
+// Class switcher (spec: profile): the student's active classes, newest first, and Practice
 function classSwitcher(p, openGame) {
-  const known = joinedClasses();
   const locked = Boolean(openGame);
   const switchTo = (body) => busy(null, async () => {
     await api.patch("/me/profile", body);
@@ -262,14 +226,14 @@ function classSwitcher(p, openGame) {
   // One class (the usual case): a plain line, with Practice one tap away
   if (p.classes.length <= 1) {
     const only = p.classes[0];
-    const onClass = Boolean(only && p.current_class_id === only);
-    const name = only && known[only] ? `${LANGUAGES[known[only].language]} class` : "your class";
+    const onClass = Boolean(only && p.current_class_id === only.id);
+    const name = only ? only.name : "your class";
     const line = onClass
       ? [h("b", {}, `Playing in: ${name}`), h("button", { class: "btn ghost small", disabled: locked, onclick: toPractice }, "Play Practice instead")]
       : [
           h("b", {}, "Playing in: Practice"),
           practiceLanguage,
-          only && h("button", { class: "btn ghost small", disabled: locked, onclick: () => switchTo({ current_class_id: only }) }, `Back to ${name}`),
+          only && h("button", { class: "btn ghost small", disabled: locked, onclick: () => switchTo({ current_class_id: only.id }) }, `Back to ${name}`),
         ];
     if (!onClass) practiceLanguage.addEventListener("change", toPractice);
     return h("div", { class: "stack" }, h("div", { class: "row", style: "justify-content: space-between" }, ...line), lockedNote);
@@ -277,7 +241,7 @@ function classSwitcher(p, openGame) {
 
   // Several classes: a dropdown
   const select = h("select", { disabled: locked, "aria-label": "Playing in" },
-    p.classes.map((id, i) => h("option", { value: id, selected: id === p.current_class_id }, classLabel(id, i, known))),
+    p.classes.map((c) => h("option", { value: c.id, selected: c.id === p.current_class_id }, `${c.name} (${LANGUAGES[c.language]})`)),
     h("option", { value: "practice", selected: !p.current_class_id }, "Practice"),
   );
   const practiceField = h("span", { hidden: Boolean(p.current_class_id) }, practiceLanguage);
@@ -386,7 +350,6 @@ function renderJoin() {
         event.preventDefault();
         busy(submit, async () => {
           const joined = await api.post("/me/classes/join", { access_code: code.value.trim() });
-          rememberClassLanguage(joined.class_id, joined.language);
           await me(true);
           toast(`Joined a ${LANGUAGES[joined.language]} class`);
           go("/home");
@@ -497,9 +460,10 @@ export function leaderboardTable(items) {
 }
 
 async function renderHistory() {
-  const history = await api.get("/me/games?page_size=20");
+  const [history, statistics] = await Promise.all([api.get("/me/games?page_size=20"), api.get("/me/statistics")]);
   mount(
     h("h1", {}, "Game history"),
+    statisticsCard(statistics),
     history.items.length
       ? history.items.map((game) =>
           h("div", { class: "card" },
@@ -513,6 +477,30 @@ async function renderHistory() {
           ),
         )
       : h("p", { class: "card muted" }, "No finished games yet"),
+  );
+}
+
+// Personal statistics: one row per language and difficulty the student has played
+function statisticsCard(rows) {
+  if (!rows.length) return null;
+  return h("div", { class: "card" },
+    h("h2", {}, "My statistics"),
+    h("div", { class: "table-wrap" },
+      h("table", {},
+        h("thead", {}, h("tr", {}, ["Language", "Level", "Locations completed", "Completion rate", "Average time"].map((c) => h("th", {}, c)))),
+        h("tbody", {},
+          rows.map((r) =>
+            h("tr", {}, [
+              LANGUAGES[r.language],
+              DIFFICULTIES[r.difficulty],
+              r.locations_completed,
+              percent(r.completion_rate),
+              r.average_time_seconds === null ? "—" : `${Math.round(r.average_time_seconds / 60)} min`,
+            ].map((v) => h("td", {}, v))),
+          ),
+        ),
+      ),
+    ),
   );
 }
 
