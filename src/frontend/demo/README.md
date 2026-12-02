@@ -34,12 +34,15 @@ The demo plan, the flow and who does what are in [PLAN.md](PLAN.md).
 
 ## Before you can play
 
-- **Content.** A game needs at least five playable Japanese locations at difficulty 1 (locations, clue audio and all 13 feedback phrases). Load the demo content pack with its load script; without it, starting a game returns 409 NOT_ENOUGH_CONTENT.
-- **A teacher account.** Registration only makes students. Register an account, then make it staff (and a content manager, to load content) by SQL:
+Nothing to set up by hand. With `LOAD_DEMO_DATA=true` in `.env` (copy it from `.env.example`), the API loads the demo data when it starts (`src/backend/app/demo_data.py`, files in `src/backend/demo_data/`):
 
-  ```sql
-  UPDATE users SET role = 'staff', can_manage_content = true WHERE email = 'teacher@example.com';
-  ```
+- **Accounts**, all with the password `Demo1234`: `teacher@demo.co` (staff with content rights, owner of the class), `student@demo.co` (in no class, for joining live), and ten classmates `s1@demo.co` to `s10@demo.co`.
+- **Content:** five Japanese Basic locations (COM 316, COM 312, LIB 312, SCI 126, SCI 129), their clue recordings and the 13 feedback phrases.
+- **Class:** "JAPN 101 Demo", with the ten classmates enrolled. Once the API is up, the `demo-games` container plays one game for each of them through the API, so the leaderboard, analytics and clue plays have data. It takes a few minutes the first time (`docker compose logs -f demo-games`) and is skipped once the class has games.
+
+**Playing at home.** Set `DEMO_ENTRANCE=lat,lng` in `.env` and restart the API (`docker compose up -d api`): every location's entrance moves there, so Stage 1 ends where you are. Print the room numbers on paper for Stage 2. Remove the line and restart to go back to the campus entrances. Keep your own coordinates out of git: `.env` is never committed.
+
+**Voices.** The clue and feedback recordings are made with VOICEVOX:春日部つむぎ.
 
 - **Emails** (verification, password reset) go to Mailpit at http://localhost:8025, not to real inboxes. Login doesn't need a verified email.
 
@@ -52,9 +55,9 @@ The demo plan, the flow and who does what are in [PLAN.md](PLAN.md).
 | `audio.js` | One queue for clue and feedback clips, so they never overlap | Mia |
 | `i18n.js` | Bilingual prompts and error messages (Japanese first, English underneath) | Mia |
 | `ui.js` | Small DOM helpers, toast, confirm dialog | Mia |
-| `app.js` | Routes (same paths as the spec, behind `#`), login, register, home, join a class, new game, leaderboard, history | Mia |
-| `game.js` | Game screen: Stage 1 navigation, arrival, pause, reset, quit, reward screen | Mia |
-| `teacher.js` | Teacher screens: classes, access codes, settings, analytics, students, participation CSV | Mia |
+| `app.js` | Routes (same paths as the spec, behind `#`), login, register, home, join a class, new game, leaderboard, history and personal statistics | Mia |
+| `game.js` | Game screen: Stage 1 navigation, clue-play counts, arrival, pause, reset, quit, reward screen | Mia |
+| `teacher.js` | Teacher screens: classes, access codes, archive, settings, analytics, students (remove and restore), clue plays, participation CSV | Mia |
 | `photo.js` | Stage 2 camera, upload and OCR result. Currently a stub; the contract is at the top of the file | Eddy |
 | `vite.config.mjs` | Dev server and the `/api/` proxy | Mia |
 
@@ -65,7 +68,7 @@ The demo plan, the flow and who does what are in [PLAN.md](PLAN.md).
 - Reset and Quit ask for confirmation; prompts and errors are bilingual.
 - The photo comes from a live in-app camera only, no gallery or file picker (`photo.js`).
 
-Report audio problem is on the game screen as the spec describes, but the backend has no report endpoint yet, so Send only says reports aren't sent in this demo. Left out because the backend doesn't support them yet: Idempotency-Key on uploads, TA invitations, the admin panel. Shuffle is hidden: it needs ten loaded locations. The page offers difficulty 1 only, the one the demo content has.
+Report audio problem is on the game screen as the spec describes, but the backend has no report endpoint yet, so Send only says reports aren't sent in this demo. Left out of the page, although the backend has them: Idempotency-Key on uploads, TA invitations, the admin panel. Shuffle is hidden: it needs ten loaded locations. The page offers difficulty 1 only, the one the demo content has.
 
 ## Troubleshooting
 
