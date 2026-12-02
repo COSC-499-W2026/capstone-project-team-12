@@ -816,3 +816,15 @@ dialog.report .row {
   padding: 10px 0;
   border-top: 1px solid var(--line);
 }
+
+/* profile: a card that opens from its heading */
+.collapsible summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 18px;
+  list-style-position: inside;
+}
+
+.collapsible[open] summary {
+  margin-bottom: 12px;
+}
