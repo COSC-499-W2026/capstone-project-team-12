@@ -109,6 +109,11 @@ class Settings(BaseSettings):
     login_attempts_per_ip: PositiveInt = 100
     register_attempts_per_ip: PositiveInt = 100
     photo_uploads_per_user: PositiveInt = 10
+    # demo branch only (app/demo_data.py): load the demo data when the API starts
+    load_demo_data: bool = False
+    # "lat,lng" for every demo location's entrance, e.g. to play at home; unset: the campus ones
+    demo_entrance: str | None = None
+    demo_api_url: str = "http://api:8000/api/v1"
 
     @property
     def refresh_cookie_secure(self) -> bool:

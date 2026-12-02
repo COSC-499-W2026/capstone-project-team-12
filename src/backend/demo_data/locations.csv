@@ -1,0 +1,6 @@
+name,building_name,floor_number,room_number,entrances,gps_radius_meters
+COM 316 meeting room,Commons,3,COM 316,"49.9405283,-119.3955117",30
+COM 312 meeting room,Commons,3,COM 312,"49.9405283,-119.3955117",30
+LIB 312,Library,3,LIB 312,"49.9400961,-119.3956167",30
+SCI 126,Science,1,SCI 126,"49.9402489,-119.3962751;49.9403750,-119.3969733",30
+SCI 129,Science,1,SCI 129,"49.9402489,-119.3962751;49.9403750,-119.3969733",30
