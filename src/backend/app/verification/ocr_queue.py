@@ -19,10 +19,11 @@ Proposed, not in the spec (team to confirm):
 
 - A slot is held for the whole of a photo's OCR, both reads when the second read runs (`read_sign`):
   the spec's "OCR job" is one photo.
-- A waiting upload gives up with OCR_BUSY once less than `READ_SECONDS` are left before its
-  deadline (6, the spec's target for reading a photo with no queue), so a slot is never spent on
-  a result that would be dropped. A read that never ends can't be stopped from here: it keeps its
-  slot until the process restarts.
+- A waiting upload gives up with OCR_BUSY once less than `PHOTO_READ_SECONDS` are left before its
+  deadline (6, the spec's target for reading a photo with no queue; `Settings` refuses a
+  `photo_processing_timeout_seconds` not above it), so a slot is never spent on a result that
+  would be dropped. A read that never ends can't be stopped from here: it keeps its slot until
+  the process restarts.
 - A place whose upload hasn't started to read stops counting at its deadline, even if it was
   never given back. That happens when an upload's first transaction fails to commit: the route
   never gets the upload, so the place is held until the upload object happens to be garbage
@@ -37,11 +38,11 @@ from contextlib import contextmanager
 from time import monotonic
 from typing import TypeVar
 
+from app.config import PHOTO_READ_SECONDS
 from app.errors import AppError, ErrorCode
 
 MAX_RUNNING_READS = 2  # spec: at most 2 OCR jobs run at once
 MAX_WAITING_READS = 10  # spec: 503 OCR_BUSY if 10 are already waiting
-READ_SECONDS = 6  # proposed, see the module docstring
 OCR_RETRY_AFTER_SECONDS = 5  # proposed, see the module docstring
 BUSY = "Too many photos are being read. Try again in a moment."
 
@@ -65,15 +66,15 @@ class OcrPlace:
     def read(self, work: Callable[[], T]) -> T:
         """Run `work` (the photo's OCR) in a reading slot, waiting until one is free.
 
-        503 OCR_BUSY (with Retry-After) if no slot is free while `READ_SECONDS` are still left
-        before the deadline; `work` hasn't run then. Call it once, inside `place()`'s `with`
-        block: a read outside it isn't counted in the queue's places. Slots aren't given out in
-        arrival order (a semaphore, not a line), so the upload that has waited longest can
-        still reach its deadline if newer ones take the freed slot first.
+        503 OCR_BUSY (with Retry-After) if no slot is free while `PHOTO_READ_SECONDS` are still
+        left before the deadline; `work` hasn't run then. Call it once, inside `place()`'s
+        `with` block: a read outside it isn't counted in the queue's places. Slots aren't given
+        out in arrival order (a semaphore, not a line), so the upload that has waited longest
+        can still reach its deadline if newer ones take the freed slot first.
         """
         # no lock needed: a place the queue dropped at its deadline finds no time left here
         self._reading = True
-        wait = self._until - READ_SECONDS - monotonic()
+        wait = self._until - PHOTO_READ_SECONDS - monotonic()
         if wait <= 0 or not self._slots.acquire(timeout=wait):
             raise ocr_busy(BUSY)
         try:
