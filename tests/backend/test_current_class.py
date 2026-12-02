@@ -9,7 +9,13 @@ from conftest import TwoClassStudent
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.accounts.profile import current_class_id, select_class, set_practice_language
+from app.accounts.profile import (
+    UNSET,
+    current_class_id,
+    select_class,
+    set_practice_language,
+    update_profile,
+)
 from app.engagement.interface import get_active_class_ids
 from app.errors import AppError, ErrorCode
 from app.models.accounts import User
@@ -224,3 +230,28 @@ def test_stale_class_shown_as_current_can_be_chosen_during_a_game(
         select_class(roster.student, None, db)  # Practice is a change
     assert error.value.code == ErrorCode.SESSION_ALREADY_OPEN
     assert error.value.details == [{"session_id": str(game.id)}]
+
+
+def test_update_profile_applies_changes_and_does_not_commit(
+    db: Session, two_class_student: TwoClassStudent, transaction_calls: list[str]
+) -> None:
+    roster = two_class_student
+    transaction_calls.clear()
+
+    # omit current_class_id (UNSET): the class stays; the language is applied
+    profile = update_profile(roster.student, db, preferred_language=Language.KO)
+    assert profile.current_class_id == roster.japanese.id
+    assert roster.student.current_class_id == roster.japanese.id
+    assert roster.student.preferred_language == Language.KO
+    assert "commit" not in transaction_calls
+    assert "rollback" not in transaction_calls
+
+    transaction_calls.clear()
+    # None switches to Practice; UNSET would have left Japanese
+    profile = update_profile(roster.student, db, current_class_id=None)
+    assert profile.current_class_id is None
+    assert roster.student.current_class_id is None
+    assert roster.student.preferred_language == Language.KO
+    assert update_profile(roster.student, db, current_class_id=UNSET).current_class_id is None
+    assert "commit" not in transaction_calls
+    assert "rollback" not in transaction_calls
