@@ -215,6 +215,12 @@ function renderNewPassword(token, path, title) {
 }
 
 async function renderVerifyEmail(token) {
+  // a link works once: drop the token from the address, so a reload doesn't send it again
+  history.replaceState(null, "", "#/verify-email");
+  if (!token) {
+    mount(h("h1", {}, "Verify your email"), h("p", { class: "card muted" }, "Open the link from the email to verify your address."));
+    return;
+  }
   mount(h("h1", {}, "Verify your email"), h("p", { class: "card muted" }, "Checking the link…"));
   try {
     await api.post("/auth/verify-email", { token });
