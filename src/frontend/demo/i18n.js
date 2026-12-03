@@ -13,6 +13,10 @@ const TEXT = {
     ja: "ゲームを最初からやり直しますか？",
     en: "Start this game over from the beginning?",
   },
+  confirmShuffle: {
+    ja: "今の場所とこれからの場所を、新しい場所に替えますか？",
+    en: "Swap this location and the ones still to come for new ones?",
+  },
   confirmQuit: {
     ja: "ゲームを終了しますか？",
     en: "Quit this game?",
@@ -29,6 +33,7 @@ const ERRORS = {
   STATE_CHANGED: { ja: "ゲームが更新されました。もう一度お試しください。", en: "The game changed. Please try again." },
   GPS_OVERRIDE_NOT_ALLOWED: { ja: "まだGPSなしでは続けられません。", en: "You can't continue without GPS yet." },
   NOT_ENOUGH_CONTENT: { ja: "遊べる場所が足りません。", en: "There aren't enough playable locations." },
+  SHUFFLE_LIMIT_REACHED: { ja: "これ以上シャッフルできません。", en: "No shuffles left." },
   RESET_LIMIT_REACHED: { ja: "これ以上やり直せません。", en: "No resets left." },
   NOT_WITHIN_RADIUS: { ja: "まだ目的地に着いていません。", en: "You aren't at the location yet." },
   ATTEMPTS_EXHAUSTED: { ja: "写真の回数が残っていません。", en: "No photo attempts are left." },

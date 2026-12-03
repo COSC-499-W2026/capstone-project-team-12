@@ -22,7 +22,7 @@ const ROUTES = [
 
 export const DIFFICULTIES = { 1: "Basic", 2: "Advancing", 3: "Challenging" };
 // The demo content has clues for difficulty 1 only
-const DEMO_DIFFICULTIES = [1];
+const DEMO_DIFFICULTIES = [1, 2];
 export const LANGUAGES = { ja: "Japanese", zh: "Chinese", fr: "French", de: "German", ko: "Korean", es: "Spanish" };
 
 let profile = null;

@@ -4,6 +4,9 @@ import * as audio from "./audio.js";
 import { takePhoto } from "./photo.js";
 import { bilingualBlock, busy, confirmBilingual, h, mount, showError, toast } from "./ui.js";
 
+// Shuffles a game allows (backend MAX_SHUFFLES_PER_SESSION, default 2)
+const SHUFFLE_LIMIT = 2;
+
 // Pings at most every 5 seconds, and not while the page is in the background (spec, Stage 1)
 const PING_INTERVAL_MS = 5000;
 
@@ -60,6 +63,7 @@ const els = {};
 function draw() {
   const { loc, status } = session;
   const verifying = loc.stage === "verification";
+  const shufflesLeft = Math.max(0, SHUFFLE_LIMIT - status.shuffles_used);
   els.dots = h("div", { class: "dots", "aria-hidden": "true" },
     status.locations.map((l) => h("i", { class: l.position === loc.position && l.status !== "completed" ? "now" : l.status })),
   );
@@ -101,8 +105,9 @@ function draw() {
     els.notice,
     els.photo,
     h("div", { class: "controls" }, ...stageControls),
-    h("div", { class: "controls three", style: "margin-top: 18px" },
+    h("div", { class: "controls", style: "margin-top: 18px" },
       h("button", { class: "btn ghost", onclick: pauseGame }, "Pause"),
+      h("button", { class: "btn ghost", disabled: shufflesLeft === 0, onclick: shuffleGame }, `Shuffle (${shufflesLeft} left)`),
       h("button", { class: "btn ghost", onclick: resetGame }, "Reset"),
       h("button", { class: "btn ghost", onclick: quitGame }, "Quit"),
     ),
@@ -304,6 +309,21 @@ async function resetGame(event) {
   await busy(event.currentTarget, async () => {
     const game = await api.post(`/games/${session.id}/reset`);
     go(`/play/${game.session_id}`);
+  });
+}
+
+// Replaces the current and remaining locations; the new clue starts from the Start button
+async function shuffleGame(event) {
+  if (!(await confirmBilingual("confirmShuffle"))) return;
+  await busy(event.currentTarget, async () => {
+    const id = session.id;
+    try {
+      await api.post(`/games/${id}/shuffle`, { shuffles_used: session.status.shuffles_used });
+    } catch (error) {
+      if (error.code !== "STATE_CHANGED") throw error;
+    }
+    await renderGame(id);
+    toast("New locations / 新しい場所になりました");
   });
 }
 
