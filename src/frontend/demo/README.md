@@ -1,8 +1,26 @@
 # Client demo page
 
-A single web page for the November 2026 client demo, built only on the real backend API. It shows a student's game and the teacher screens with a placeholder style; the real frontend (React, Milestone 2) comes later. This branch (`demo/client-demo`) is not merged into `main`.
+A single web page for the November 2026 client demo and the final presentation, built only on the real backend API. It shows a student's game and the teacher screens with a placeholder style; the real frontend (React, Milestone 2) comes later. This branch (`demo/presentation`, from `demo/client-demo` on today's `main`) is not merged into `main`.
 
 The demo plan, the flow and who does what are in [PLAN.md](PLAN.md).
+
+## Quick start (teammates)
+
+You need Docker Desktop and Node.js (for `npx`); `cloudflared` only to play on a phone. From the repo root:
+
+```
+git fetch origin && git switch demo/presentation
+cp -n .env.example .env
+docker compose down -v
+docker compose up -d --build
+docker compose logs -f demo-games
+```
+
+- **Already have a `.env`?** `cp -n` leaves it as it is, so add the line `LOAD_DEMO_DATA=true` to it yourself. Without it everything starts but no demo data is loaded, and nothing says so.
+- **`docker compose down -v` deletes your local database** (and the uploaded media). Do it once on this branch: a database migrated on another branch makes the API fail with `Can't locate revision`.
+- **Wait for `demo-games`.** It plays the ten classmates' games (a few minutes, every photo goes through OCR) and ends with `demo-games-1 exited with code 0`. Press Ctrl+C to stop following the log.
+
+Then start the page (step 2 below) and log in with an account from "Before you can play".
 
 ## Run it
 
@@ -65,10 +83,10 @@ Nothing to set up by hand. With `LOAD_DEMO_DATA=true` in `.env` (copy it from `.
 
 - The clue is audio only, never shown as text; Stage 1 guidance is voice only (feedback plays when the API returns `speak: true`), with no direction or distance on screen.
 - Audio starts from a tap; Replay is always there; an expired clue link is fetched again.
-- Reset and Quit ask for confirmation; prompts and errors are bilingual.
+- Shuffle, Reset and Quit ask for confirmation; prompts and errors are bilingual.
 - The photo comes from a live in-app camera only, no gallery or file picker (`photo.js`).
 
-Report audio problem is on the game screen as the spec describes, but the backend has no report endpoint yet, so Send only says reports aren't sent in this demo. Left out of the page, although the backend has them: Idempotency-Key on uploads, TA invitations, the admin panel. Shuffle is hidden: it needs ten loaded locations. The page offers difficulty 1 only, the one the demo content has.
+Report audio problem is on the game screen as the spec describes, but the backend has no report endpoint yet, so Send only says reports aren't sent in this demo. Left out of the page, although the backend has them: Idempotency-Key on uploads, TA invitations, the admin panel. The page offers Basic and Advancing, the two levels the demo content has. Shuffle only swaps in locations the game hasn't had, so with the five demo locations it answers "not enough playable locations" unless `LOCATIONS_PER_GAME` in `.env` is lower (e.g. 2).
 
 ## Troubleshooting
 
