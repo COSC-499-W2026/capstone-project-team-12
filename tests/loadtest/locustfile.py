@@ -73,7 +73,8 @@ class Reply:
 
     @property
     def ok(self) -> bool:
-        return self.status < 400
+        # status 0: no response (connection reset or refused)
+        return 0 < self.status < 400
 
 
 def load_photos() -> list[tuple[str, bytes, str]]:
@@ -148,8 +149,8 @@ class Student(HttpUser):
         form = {"username": self.email, "password": password}
         for _ in range(5):
             reply = self.call("POST", "/auth/login", "login", data=form)
-            if reply.ok:
-                token = reply.body["access_token"]
+            token = reply.body.get("access_token")
+            if reply.ok and token:
                 self.client.headers["Authorization"] = f"Bearer {token}"
                 return
             # the per-IP login limit: wait out the minute window, then try again
@@ -162,8 +163,11 @@ class Student(HttpUser):
             "POST", "/games", "start game", ok_codes=("SESSION_ALREADY_OPEN",), json=body
         )
         if reply.code == "SESSION_ALREADY_OPEN":
-            # a game left open by an earlier run
-            reply = self.call("GET", "/games/current", "current game")
+            # a game left open by an earlier run: quit it, so every run starts at Stage 1
+            left_open = self.call("GET", "/games/current", "current game").body.get("session_id")
+            if left_open:
+                self.call("POST", f"/games/{left_open}/quit", "quit leftover game")
+            reply = self.call("POST", "/games", "start game", json=body)
         self.game_id = reply.body.get("session_id")
 
     def current(self) -> dict[str, Any] | None:
