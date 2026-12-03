@@ -24,11 +24,11 @@ from verification_fixtures import AN_HOUR_AGO, attempts_of, location_at
 from app.api.v1 import verification as photo_route
 from app.config import PHOTO_READ_SECONDS, get_settings
 from app.errors import STATUS, AppError, ErrorCode
-from app.game import photo as game_photo
 from app.game.interface import begin_photo, finish_photo
 from app.models.enums import PhotoAttemptStatus, SessionState
 from app.models.game import GameSession
 from app.models.verification import PhotoAttempt
+from app.verification import ocr_queue as queue_module
 from app.verification.ocr_queue import OcrQueue
 
 KEY = "queued-photo-1"
@@ -190,7 +190,7 @@ def slot_and_waiting_place(monkeypatch: pytest.MonkeyPatch, ocr_queue: OcrQueue)
     """The uploads' queue with one reading slot and one waiting place (replacing `ocr_queue`),
     so the test and an upload can each hold a place while one of them reads."""
     queue = OcrQueue(running=1, waiting=1)
-    monkeypatch.setattr(game_photo, "get_ocr_queue", lambda: queue)
+    monkeypatch.setattr(queue_module, "get_ocr_queue", lambda: queue)
     return queue
 
 

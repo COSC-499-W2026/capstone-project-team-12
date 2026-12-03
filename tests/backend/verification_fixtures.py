@@ -19,7 +19,6 @@ from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from app.errors import AppError, ErrorCode
-from app.game import photo as game_photo
 from app.models.accounts import User
 from app.models.enums import (
     Difficulty,
@@ -31,6 +30,7 @@ from app.models.enums import (
 )
 from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
+from app.verification import ocr_queue as queue_module
 from app.verification import verify
 from app.verification.matching import TextBox
 from app.verification.ocr_queue import OcrQueue
@@ -180,7 +180,7 @@ def ocr_queue(monkeypatch: pytest.MonkeyPatch) -> OcrQueue:
     time and none waiting. So an upload that kept its place after it ended makes the test's next
     upload 503 OCR_BUSY. A test that sends photos at the same moment needs a bigger one."""
     queue = OcrQueue(running=1, waiting=0)
-    monkeypatch.setattr(game_photo, "get_ocr_queue", lambda: queue)
+    monkeypatch.setattr(queue_module, "get_ocr_queue", lambda: queue)
     return queue
 
 

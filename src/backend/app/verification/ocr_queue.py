@@ -3,13 +3,15 @@
 Spec (Game Flow > Stage 2: Verification, step 6): "At most 2 OCR jobs run at once; if 10 are
 already waiting, return 503 OCR_BUSY with Retry-After", and a 503 OCR_BUSY is not an attempt.
 
-An upload takes a place in the queue (`OcrQueue.place`) once its photo is re-encoded, before its
-attempt is reserved and the photo saved, so an upload refused with OCR_BUSY saves no photo and
-uses no attempt. Its place's `read` then waits for one of the reading slots and runs the photo's
-OCR in it. The place is given back when the upload leaves the `with` block, also on an error.
-Each place has a deadline, the moment its upload's attempt times out (after which its result
-would be dropped anyway): `read` won't start a read that can't end before it, and a place whose
-upload never started to read stops counting at it (see below).
+Game admits an upload (`admit_photo`) once its photo is re-encoded, before its attempt is
+reserved and the photo saved, so an upload refused with OCR_BUSY saves no photo and uses no
+attempt. The `PhotoTicket` it gets holds a place in the queue (`OcrQueue.place`) until the
+ticket's `read_sign` has waited for one of the reading slots and read the photo in it, or the
+ticket is closed (the upload went no further). Each place has a deadline, the moment its
+upload's attempt times out (after which its result would be dropped anyway): no read starts that
+can't end before it, and a place whose upload never started to read stops counting at it (see
+below). How many photos are read at once and how long an upload waits stay in verification, so
+game's photo flow knows nothing of the queue.
 
 The limits live in this process's memory, so they hold only with one API process (the image
 runs one Uvicorn worker): `get_ocr_queue` gives the process its one queue, made at import, so
@@ -33,13 +35,16 @@ Proposed, not in the spec (team to confirm):
 """
 
 import threading
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Collection, Iterator
+from contextlib import ExitStack, contextmanager
 from time import monotonic
 from typing import TypeVar
 
-from app.config import PHOTO_READ_SECONDS
+from app.config import PHOTO_READ_SECONDS, get_settings
 from app.errors import AppError, ErrorCode
+from app.verification.images import PreparedPhoto
+from app.verification.matching import SignReading
+from app.verification.verify import read_sign
 
 MAX_RUNNING_READS = 2  # spec: at most 2 OCR jobs run at once
 MAX_WAITING_READS = 10  # spec: 503 OCR_BUSY if 10 are already waiting
@@ -128,3 +133,41 @@ _QUEUE = OcrQueue()
 def get_ocr_queue() -> OcrQueue:
     """The process's one OCR queue."""
     return _QUEUE
+
+
+class PhotoTicket:
+    """An admitted upload's place in the OCR queue, held until its photo is read or the ticket
+    is closed."""
+
+    def __init__(self, place: OcrPlace, held: ExitStack) -> None:
+        self._place = place
+        self._held = held  # gives the place back when closed
+
+    def read_sign(self, photo: PreparedPhoto, accepted_answers: Collection[str]) -> SignReading:
+        """Read the sign in `photo` (`verify.read_sign`) once a reading slot is free, outside any
+        transaction. The place is given back either way.
+
+        503 OCR_BUSY (with Retry-After) if no slot is free while a read could still end before
+        the upload's attempt times out: its result would be dropped then, so the photo isn't
+        read. Time in the queue counts toward the timeout.
+        """
+        with self._held:
+            return self._place.read(lambda: read_sign(photo, accepted_answers))
+
+    def close(self) -> None:
+        """Give the place back without reading, for an upload that goes no further. Closing a
+        ticket again, or after `read_sign`, does nothing."""
+        self._held.close()
+
+
+def admit_photo(started: float) -> PhotoTicket:
+    """A place in the OCR queue for an upload that began at `started` (a `time.monotonic()`
+    time). Its deadline is when the upload's attempt times out, `photo_processing_timeout_seconds`
+    after `started`; if the ticket is never closed or read, the place stops counting then.
+
+    503 OCR_BUSY (with Retry-After) if the queue is full.
+    """
+    until = started + get_settings().photo_processing_timeout_seconds
+    held = ExitStack()
+    place = held.enter_context(get_ocr_queue().place(until))
+    return PhotoTicket(place, held)
