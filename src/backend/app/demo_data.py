@@ -2,8 +2,9 @@
 
 load-demo-data runs in the api container before Uvicorn starts. It adds the demo accounts, the
 locations with their clue and feedback recordings (src/backend/demo_data), and the class
-"JAPN 101 Demo" with ten enrolled students. Running it again changes nothing, except that the
-entrances follow DEMO_ENTRANCE, so the same data can be played on campus or at home.
+"JAPN 101 Demo" with ten enrolled students. Running it again only adds what is missing (e.g. new
+recordings in clues_ja.zip), and moves the entrances to DEMO_ENTRANCE, so the same data can be
+played on campus or at home.
 
 play-demo-games runs once the API is up. It plays one game for each of the ten students through
 the public API, so points, badges and the teacher's analytics come from the real rules. It reads
@@ -21,6 +22,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -41,7 +43,7 @@ from app.engagement.interface import (
     validate_code_and_enrol,
 )
 from app.models.accounts import User
-from app.models.content import AudioAsset, FeedbackAudio, Location
+from app.models.content import AudioAsset, Clue, FeedbackAudio, Location
 from app.models.engagement import AccessCode, Class
 from app.models.enums import FeedbackCode, Language, UserRole
 from app.models.game import GameSession, SessionLocation
@@ -130,14 +132,37 @@ def _content(teacher: User, entrances: str | None, db: Session) -> None:
         writer.writerows(new_rows)
         _report("locations", import_locations(io.BytesIO(out.getvalue().encode()), db))
         db.flush()
-    if db.scalar(select(func.count()).select_from(AudioAsset)) == 0:
-        with (DATA_DIR / "clues_ja.zip").open("rb") as clues:
-            _report("clue audio", import_clue_audio(clues, teacher.id, db))
+    missing = _missing_clues(db)
+    if missing is not None:
+        _report("clue audio", import_clue_audio(missing, teacher.id, db))
     phrases = select(func.count()).select_from(FeedbackAudio).where(FeedbackAudio.language == "ja")
     if db.scalar(phrases) < len(FeedbackCode):
         with (DATA_DIR / "feedback_ja.zip").open("rb") as feedback:
             _report("feedback audio", import_feedback_audio(feedback, db))
     db.flush()
+
+
+def _missing_clues(db: Session) -> io.BytesIO | None:
+    """The recordings in clues_ja.zip whose clue has no primary recording yet, as a zip."""
+    recorded = {
+        (room.replace(" ", ""), str(difficulty))
+        for room, difficulty in db.execute(
+            select(Location.room_number, Clue.difficulty)
+            .join(Clue, Clue.location_id == Location.id)
+            .join(AudioAsset, AudioAsset.clue_id == Clue.id)
+            .where(Clue.language == "ja", AudioAsset.is_primary.is_(True))
+        )
+    }
+    out = io.BytesIO()
+    added = 0
+    with zipfile.ZipFile(DATA_DIR / "clues_ja.zip") as source, zipfile.ZipFile(out, "w") as target:
+        for name in source.namelist():
+            room, difficulty, _ = name.split("_", 2)
+            if (room, difficulty) not in recorded:
+                target.writestr(name, source.read(name))
+                added += 1
+    out.seek(0)
+    return out if added else None
 
 
 def _report(what: str, report: Any) -> None:
