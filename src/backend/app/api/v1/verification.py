@@ -29,7 +29,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.accounts.interface import get_current_user
+from app.accounts.interface import require_player
 from app.api.body_limit import file_limit
 from app.api.rate_limit import photo_rate_limit
 from app.api.v1.game_actions import play
@@ -111,7 +111,7 @@ class PhotoResponse(BaseModel):
 def upload_photo(
     game_id: UUID,
     photo: UploadFile,
-    user: Annotated[User, Depends(get_current_user)],
+    user: Annotated[User, Depends(require_player)],
     db: Annotated[Session, Depends(get_db)],
     idempotency_key: Annotated[
         str | None,
@@ -158,14 +158,12 @@ def upload_photo(
     for a disabled account. 429 RATE_LIMITED over 10 uploads a minute (by default), refused
     files included.
     """
-    begun = play(lambda: begin_photo(user.id, game_id, photo.file, idempotency_key, db), user, db)
+    begun = play(lambda: begin_photo(user.id, game_id, photo.file, idempotency_key, db), db)
     if isinstance(begun, PhotoReplay):
         return JSONResponse(begun.body)
     try:
         reading = read_photo_sign(begun)
-        body = play(
-            lambda: finish_photo(user.id, game_id, begun, reading, _response_body, db), user, db
-        )
+        body = play(lambda: finish_photo(user.id, game_id, begun, reading, _response_body, db), db)
     except Exception:
         _release(begun, db)
         raise

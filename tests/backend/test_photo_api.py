@@ -27,7 +27,7 @@ from app.game.control import quit_game
 from app.game.shuffle import shuffle_game
 from app.models.accounts import User
 from app.models.engagement import PointsLedger
-from app.models.enums import LocationStatus, PhotoAttemptStatus, SessionState
+from app.models.enums import LocationStatus, PhotoAttemptStatus, SessionState, UserRole
 from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
 from app.services.uploads import BYTES_PER_MB
@@ -442,3 +442,23 @@ def test_a_server_error_releases_the_attempt(
     commits = transaction_calls.count("commit")
     assert send_photo(game, key=KEY).json()["attempt"] == 1  # the key can be sent again
     assert transaction_calls.count("commit") - commits == 2
+
+
+def test_an_admin_photo_is_refused_before_ocr(
+    db: Session,
+    send_photo: Callable[..., Response],
+    verifying_game: Callable[..., GameSession],
+    ocr_reads: Callable[..., list[int]],
+    assert_error: Callable[[Response, int, ErrorCode], None],
+) -> None:
+    game = verifying_game()
+    # the game's own student, so only the role check can refuse it before OCR
+    student = db.get_one(User, game.student_id)
+    student.role = UserRole.ADMIN
+    db.commit()
+    reads = ocr_reads(("SCI 333", 0.92))
+
+    assert_error(send_photo(game), HTTPStatus.FORBIDDEN, ErrorCode.FORBIDDEN_ROLE)
+
+    row = location_at(game, 1, db)
+    assert (reads, row.attempts_used, attempts_of(row, db)) == ([], 0, [])
