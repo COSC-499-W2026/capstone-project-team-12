@@ -1,6 +1,7 @@
 """The student's current class and Practice language (A15, spec Student Profile)."""
 
 from dataclasses import dataclass
+from enum import Enum, auto
 from uuid import UUID
 
 from sqlalchemy.orm import Session, object_session
@@ -12,11 +13,13 @@ from app.models.enums import Language
 from app.services.locks import lock_user
 
 
-class _Unset:
-    """Marker for a current_class_id that was not sent (None switches to Practice)."""
+class Unset(Enum):
+    """Marker for a class that was not sent (None switches to Practice)."""
+
+    UNSET = auto()
 
 
-UNSET = _Unset()
+UNSET = Unset.UNSET
 
 
 def current_class_id(user: User, db: Session, active: list[UUID] | None = None) -> UUID | None:
@@ -97,17 +100,17 @@ def change_profile(
     user: User,
     db: Session,
     *,
-    current_class_id: UUID | None | _Unset = UNSET,
+    class_id: UUID | None | Unset = UNSET,
     preferred_language: Language | None = None,
 ) -> ProfileClasses:
     """Apply class then Practice language, then return get_profile_classes. Doesn't commit.
 
-    A null current_class_id switches to Practice; omit it (UNSET) to leave the class as it is.
+    A class_id of None switches to Practice; omit it (UNSET) to leave the class as it is.
     preferred_language is applied only when set. Routes call this; they commit once.
     The student must be loaded with this same db (see select_class).
     """
-    if not isinstance(current_class_id, _Unset):
-        select_class(user, current_class_id, db)
+    if not isinstance(class_id, Unset):
+        select_class(user, class_id, db)
     if preferred_language is not None:
         set_practice_language(user, preferred_language, db)
     return get_profile_classes(user, db)

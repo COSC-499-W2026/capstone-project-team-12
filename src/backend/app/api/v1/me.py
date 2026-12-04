@@ -111,7 +111,7 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(max_length=200)  # the rules are checked by the service (422)
 
 
-def _profile_response(user: User, profile: ProfileClasses) -> ProfileResponse:
+def _profile(user: User, profile: ProfileClasses) -> ProfileResponse:
     return ProfileResponse(
         id=user.id,
         username=user.username,
@@ -123,10 +123,6 @@ def _profile_response(user: User, profile: ProfileClasses) -> ProfileResponse:
         current_class_id=profile.current_class_id,
         preferred_language=user.preferred_language,
     )
-
-
-def _profile(user: User, db: Session) -> ProfileResponse:
-    return _profile_response(user, get_profile_classes(user, db))
 
 
 @me_router.patch(
@@ -157,16 +153,12 @@ def update_profile(
     db: Annotated[Session, Depends(get_db)],
 ) -> ProfileResponse:
     """Apply the changes in one transaction."""
+    class_id = request.current_class_id if "current_class_id" in request.model_fields_set else UNSET
     profile = change_profile(
-        user,
-        db,
-        current_class_id=(
-            request.current_class_id if "current_class_id" in request.model_fields_set else UNSET
-        ),
-        preferred_language=request.preferred_language,
+        user, db, class_id=class_id, preferred_language=request.preferred_language
     )
     db.commit()
-    return _profile_response(user, profile)
+    return _profile(user, profile)
 
 
 @me_router.post(
@@ -234,7 +226,7 @@ def get_profile(
     user: Annotated[User, Depends(get_current_user)], db: Annotated[Session, Depends(get_db)]
 ) -> ProfileResponse:
     """Return the signed-in user's profile."""
-    return _profile(user, db)
+    return _profile(user, get_profile_classes(user, db))
 
 
 class RecentBadgeResponse(BaseModel):

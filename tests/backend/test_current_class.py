@@ -237,7 +237,7 @@ def test_change_profile_applies_both_changes_without_committing(
     roster = two_class_student
 
     profile = change_profile(
-        roster.student, db, current_class_id=roster.french.id, preferred_language=Language.KO
+        roster.student, db, class_id=roster.french.id, preferred_language=Language.KO
     )
 
     assert profile.current_class_id == roster.french.id

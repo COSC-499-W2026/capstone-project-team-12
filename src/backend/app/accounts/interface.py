@@ -29,7 +29,13 @@ from app.accounts.email_links import (
     verify_email,
 )
 from app.accounts.export import UserExport, export_user
-from app.accounts.profile import UNSET, ProfileClasses, change_profile, get_profile_classes
+from app.accounts.profile import (
+    UNSET,
+    ProfileClasses,
+    Unset,
+    change_profile,
+    get_profile_classes,
+)
 from app.accounts.register import AdminExistsError, create_first_admin, email_is_valid
 from app.accounts.staff import (
     create_teacher,
@@ -67,6 +73,7 @@ __all__ = [
     "get_profile_classes",
     "change_profile",
     "UNSET",
+    "Unset",
     "ProfileClasses",
     "invite_assistant",
     "remove_assistant",
