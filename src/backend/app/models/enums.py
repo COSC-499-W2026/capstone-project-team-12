@@ -142,6 +142,13 @@ class EnrollmentEndReason(StrEnum):
     ARCHIVED = "archived"
 
 
+class EnrollmentStatus(StrEnum):
+    ACTIVE = "active"
+    LEFT = EnrollmentEndReason.LEFT
+    REMOVED = EnrollmentEndReason.REMOVED
+    ARCHIVED = EnrollmentEndReason.ARCHIVED
+
+
 class SessionState(StrEnum):
     ACTIVE = "active"
     PAUSED = "paused"
