@@ -235,7 +235,6 @@ def test_change_profile_applies_both_changes_without_committing(
     db: Session, two_class_student: TwoClassStudent, transaction_calls: list[str]
 ) -> None:
     roster = two_class_student
-    transaction_calls.clear()
 
     profile = change_profile(
         roster.student, db, current_class_id=roster.french.id, preferred_language=Language.KO
