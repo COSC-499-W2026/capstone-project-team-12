@@ -39,12 +39,14 @@ from app.engagement.badges import (
     unlock_streak_badges,
 )
 from app.engagement.challenge_progress import record_challenge_progress
+from app.engagement.class_participation import (
+    get_class_clue_plays,
+    get_class_participation,
+)
 from app.engagement.class_statistics import (
     EnrollmentStatus,
     LocationAnalytics,
-    get_class_clue_plays,
     get_class_location_analytics,
-    get_class_participation,
     get_personal_statistics,
 )
 from app.engagement.class_student_analytics import (
