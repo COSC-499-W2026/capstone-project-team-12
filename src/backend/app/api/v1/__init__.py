@@ -7,6 +7,8 @@ from fastapi import APIRouter
 from app.api.body_limit import document_body_limit
 from app.api.v1.admin import admin_router
 from app.api.v1.auth import auth_router
+from app.api.v1.class_invitations import teacher_class_invitations_router
+from app.api.v1.class_reports import teacher_reports_router
 from app.api.v1.classes import (
     leaderboard_router,
     teacher_access_codes_router,
@@ -35,6 +37,8 @@ for router in (
     leaderboard_router,
     teacher_classes_router,
     teacher_access_codes_router,
+    teacher_reports_router,
+    teacher_class_invitations_router,
     clue_plays_router,
     content_router,
     email_links_router,
