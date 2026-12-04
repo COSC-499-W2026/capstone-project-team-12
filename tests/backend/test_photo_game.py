@@ -24,6 +24,9 @@ from app.models.enums import Language, LocationStatus, PhotoResult, SessionState
 from app.models.game import GameSession, SessionLocation
 from app.verification.matching import Candidate, Decision, SignReading
 
+# a new queue for each test: an upload begun here and not given back fills it
+pytestmark = pytest.mark.usefixtures("ocr_queue")
+
 MATCH = SignReading(Decision(PhotoResult.MATCH, Candidate("SCI333", 0.92)), "SCI 333", 3600)
 MISS = SignReading(Decision(PhotoResult.NO_MATCH, None), "", 900)
 
@@ -52,6 +55,7 @@ def finish(
     `begin_photo`, then `meanwhile` (while OCR reads the photo), then `finish_photo`."""
     upload = begin_photo(game.student_id, game.id, io.BytesIO(jpeg()), None, db)
     assert isinstance(upload, PhotoUpload)
+    upload.queue_place.close()  # as reading the photo would
     meanwhile()
     seen: list[PhotoOutcome] = []
 

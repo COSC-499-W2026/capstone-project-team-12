@@ -16,9 +16,10 @@ Proposed, not in the spec (team to confirm):
 
 - A slot is held for the whole of a photo's OCR, both reads when the second read runs (`read_sign`):
   the spec's "OCR job" is one photo.
-- A waiting upload gives up after the caller's `wait_seconds` (the route passes the processing
-  timeout, after which its result would be dropped anyway) with OCR_BUSY. A read that never
-  ends can't be stopped from here: it keeps its slot until the process restarts.
+- A waiting upload gives up after the caller's `wait_seconds` (game passes the time left before
+  the upload's attempt times out, after which its result would be dropped anyway) with
+  OCR_BUSY. A read that never ends can't be stopped from here: it keeps its slot until the
+  process restarts.
 - Retry-After is 5 seconds (A10 plan Q12), about one read.
 """
 

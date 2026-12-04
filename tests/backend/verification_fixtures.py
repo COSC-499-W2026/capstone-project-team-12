@@ -19,6 +19,7 @@ from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from app.errors import AppError, ErrorCode
+from app.game import photo as game_photo
 from app.models.accounts import User
 from app.models.enums import (
     Difficulty,
@@ -32,6 +33,7 @@ from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
 from app.verification import verify
 from app.verification.matching import TextBox
+from app.verification.ocr_queue import OcrQueue
 
 MakeAttempt = Callable[..., PhotoAttempt]
 # fields for make_photo_attempt: a finished run, and a failed one
@@ -173,13 +175,25 @@ def ocr_reads(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[int]]:
 
 
 @pytest.fixture
+def ocr_queue(monkeypatch: pytest.MonkeyPatch) -> OcrQueue:
+    """The photo uploads' OCR queue for this test, new and with one place: one photo read at a
+    time and none waiting. So an upload that kept its place after it ended makes the test's next
+    upload 503 OCR_BUSY. A test that sends photos at the same moment needs a bigger one."""
+    queue = OcrQueue(running=1, waiting=0)
+    monkeypatch.setattr(game_photo, "get_ocr_queue", lambda: queue)
+    return queue
+
+
+@pytest.fixture
 def send_photo(
     client: TestClient,
     db: Session,
     auth_headers: Callable[[User], dict[str, str]],
     stored_media_dir: Path,
+    ocr_queue: OcrQueue,
 ) -> Callable[..., Response]:
-    """Sends a photo to a game as its student, with an Idempotency-Key if `key` is given."""
+    """Sends a photo to a game as its student, with an Idempotency-Key if `key` is given,
+    through the one-place `ocr_queue`."""
 
     def send(game: GameSession, data: bytes | None = None, key: str | None = None) -> Response:
         student = db.get(User, game.student_id)

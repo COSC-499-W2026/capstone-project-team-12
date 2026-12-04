@@ -33,6 +33,9 @@ from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
 from app.verification.matching import Candidate, Decision, SignReading
 
+# a new queue for each test: an upload begun here and not given back fills it
+pytestmark = pytest.mark.usefixtures("ocr_queue")
+
 MATCH = SignReading(Decision(PhotoResult.MATCH, Candidate("SCI333", 0.92)), "SCI 333", 3600)
 MISS = SignReading(Decision(PhotoResult.NO_MATCH, None), "", 900)
 COMPLETED = {"state": SessionState.COMPLETED, "completed_at": AN_HOUR_AGO}
@@ -76,6 +79,7 @@ class LockCountingPhoto(io.BytesIO):
 def begin(game: GameSession, db: Session, key: str | None = None) -> PhotoUpload:
     upload = begin_photo(game.student_id, game.id, io.BytesIO(jpeg()), key, db)
     assert isinstance(upload, PhotoUpload)
+    upload.queue_place.close()  # as reading the photo would
     return upload
 
 
