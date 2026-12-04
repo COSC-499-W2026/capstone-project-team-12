@@ -7,7 +7,8 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
 
-from app.content.interface import eligible_location_ids
+from app.config import get_settings
+from app.content.interface import buildings_with_capacity, eligible_location_buildings
 from app.models.engagement import Achievement, PointsLedger, UserAchievement
 from app.models.enums import Difficulty, Language, LocationStatus, PointsSourceType, SkipReason
 from app.models.game import GameSession, SessionLocation
@@ -46,7 +47,15 @@ def _is_perfect_session(session_id: UUID, required: int, db: Session) -> bool:
 
 def _campus_progress(student_id: UUID, language: Language, db: Session) -> tuple[int, int]:
     """Count distinct completed locations among the language's current drawable content."""
-    playable = eligible_location_ids(language, None, db)
+    count = get_settings().locations_per_game
+    playable: set[UUID] = set()
+    for difficulty in Difficulty:
+        buildings = eligible_location_buildings(language, difficulty, db)
+        if difficulty == Difficulty.BASIC:
+            for locations in buildings_with_capacity(buildings, count).values():
+                playable.update(locations)
+        elif len(buildings) >= count:
+            playable.update(buildings)
     if not playable:
         return 0, 0
     completed = (

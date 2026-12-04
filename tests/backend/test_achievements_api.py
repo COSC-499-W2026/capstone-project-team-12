@@ -4,10 +4,12 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.game.scoring import score_finalized_location
 from app.models.accounts import User
 from app.models.content import AudioAsset, Clue, Location
@@ -358,6 +360,7 @@ def test_challenge_master_unlocks_only_once_at_ten_completions(
 
 
 def test_campus_master_requires_every_playable_location_in_one_language(
+    monkeypatch: pytest.MonkeyPatch,
     client: TestClient,
     db: Session,
     make_user: Callable[..., User],
@@ -373,10 +376,19 @@ def test_campus_master_requires_every_playable_location_in_one_language(
     student = make_user()
     other = make_user()
     key = "campus_master"
-    [basic] = playable_location_ids(count=1)
-    limit_playable_locations(1)
-    advanced = make_location()
+    monkeypatch.setattr(get_settings(), "locations_per_game", 2)
+    basic, other_basic = playable_location_ids(count=2)
+    limit_playable_locations(2)
+    unreachable = make_location(room_number="ZZB 101", accepted_answers=["ZZB101"])
+    make_audio_asset(make_clue(unreachable), is_primary=True)
+    advanced = make_location(room_number="ZZA 101", accepted_answers=["ZZA101"])
+    make_audio_asset(make_clue(advanced), is_primary=True)
     make_audio_asset(make_clue(advanced, difficulty=Difficulty.ADVANCING), is_primary=True)
+    make_audio_asset(make_clue(location_id=basic, difficulty=Difficulty.ADVANCING), is_primary=True)
+    too_few_challenging = make_location()
+    make_audio_asset(
+        make_clue(too_few_challenging, difficulty=Difficulty.CHALLENGING), is_primary=True
+    )
     inactive = make_location(is_active=False)
     make_audio_asset(make_clue(inactive), is_primary=True)
     no_recording = make_location()
@@ -410,18 +422,19 @@ def test_campus_master_requires_every_playable_location_in_one_language(
 
     assert key not in score(student, basic)
     assert key not in score(student, basic)
+    assert key not in score(student, other_basic)
     assert key not in score(other, advanced.id, Difficulty.ADVANCING)
     assert key not in score(student, advanced.id, Difficulty.ADVANCING, Language.FR)
     assert key not in score(
         student, advanced.id, Difficulty.ADVANCING, status=LocationStatus.FAILED
     )
     before = _badge(_items(client, student, auth_headers), key)
-    assert before["progress"] == {"current": 1, "required": 2}
+    assert before["progress"] == {"current": 2, "required": 3}
     assert before["unlocked"] is False
 
     assert key in score(student, advanced.id, Difficulty.ADVANCING)
     assert key not in score(student, advanced.id, Difficulty.ADVANCING)
     earned = _badge(_items(client, student, auth_headers), key)
     assert earned["unlocked"] is True
-    assert earned["progress"] == {"current": 2, "required": 2}
+    assert earned["progress"] == {"current": 3, "required": 3}
     assert _badge(_items(client, student, auth_headers, Language.FR), key)["unlocked"] is False
