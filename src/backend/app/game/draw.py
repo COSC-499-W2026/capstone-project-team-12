@@ -11,7 +11,7 @@ A Basic game stays in one building (see `_one_building`).
 """
 
 import random
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from uuid import UUID
@@ -110,10 +110,7 @@ def _one_building(
 ) -> set[UUID]:
     """The eligible locations of the building a new Basic game is drawn from; empty if no
     building has `count`. The carry-over's building comes first while it still has enough."""
-    by_building: dict[str, set[UUID]] = defaultdict(set)
-    for location_id, building in buildings.items():
-        by_building[building].add(location_id)
-    big_enough = {code: ids for code, ids in by_building.items() if len(ids) >= count}
+    big_enough = content.buildings_with_capacity(buildings, count)
     for building in _buildings_by_size(carried, buildings):
         if building in big_enough:
             return big_enough[building]
