@@ -65,7 +65,7 @@ def select_class(user: User, class_id: UUID | None, db: Session) -> None:
     judged after the lock, so a change another request just committed isn't missed. The student
     must be loaded with this same db, which is how the lock reloads the values compared here and
     saves the change. Flushes, doesn't commit.
-    Routes call update_profile, which calls this.
+    Routes call change_profile, which calls this.
     """
     _lock(user, db)
     if class_id != current_class_id(user, db):
@@ -83,7 +83,7 @@ def set_practice_language(user: User, language: Language, db: Session) -> None:
     Raises 409 SESSION_ALREADY_OPEN while the student has an open game, unless the language is
     already the one set. The student must be loaded with this same db (see select_class). Flushes,
     doesn't commit.
-    Routes call update_profile, which calls this.
+    Routes call change_profile, which calls this.
     """
     _lock(user, db)
     if language == user.preferred_language:
@@ -93,7 +93,7 @@ def set_practice_language(user: User, language: Language, db: Session) -> None:
     db.flush()
 
 
-def update_profile(
+def change_profile(
     user: User,
     db: Session,
     *,

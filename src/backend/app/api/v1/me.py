@@ -9,11 +9,11 @@ from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 
-from app.accounts import interface as accounts
 from app.accounts.email_links import cancel_waiting_reset_mail
 from app.accounts.interface import (
     UNSET,
     ProfileClasses,
+    change_profile,
     get_current_user,
     get_profile_classes,
     require_player,
@@ -157,7 +157,7 @@ def update_profile(
     db: Annotated[Session, Depends(get_db)],
 ) -> ProfileResponse:
     """Apply the changes in one transaction."""
-    profile = accounts.update_profile(
+    profile = change_profile(
         user,
         db,
         current_class_id=(
