@@ -40,6 +40,27 @@ def student_path(two_class_student: TwoClassStudent) -> str:
     return f"/api/v1/teacher/classes/{school_class.id}/students/{student.id}"
 
 
+def test_restored_student_is_active_in_student_analytics(
+    client: TestClient,
+    owner_headers: dict[str, str],
+    student_path: str,
+) -> None:
+    students_path, _ = student_path.rsplit("/", 1)
+    response = client.delete(student_path, headers=owner_headers)
+    assert response.status_code == 204, response.text
+
+    response = client.get(students_path, headers=owner_headers)
+    assert response.status_code == 200, response.text
+    assert [row["enrollment_status"] for row in response.json()] == ["removed"]
+
+    response = client.post(f"{student_path}/restore", headers=owner_headers)
+    assert response.status_code == 204, response.text
+
+    response = client.get(students_path, headers=owner_headers)
+    assert response.status_code == 200, response.text
+    assert [row["enrollment_status"] for row in response.json()] == ["active"]
+
+
 def test_remove_blocks_join_and_restore_reuses_enrolment(
     client: TestClient,
     db: Session,

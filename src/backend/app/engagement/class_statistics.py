@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import Literal
+from typing import cast as type_cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -195,6 +197,16 @@ def _difficulty_hint(difficulty: Difficulty, completed: int, failed: int) -> Dif
     )
 
 
+EnrollmentStatus = Literal["active", "left", "removed", "archived"]
+
+
+def _enrollment_status(enrollment: ClassEnrollment) -> EnrollmentStatus:
+    if enrollment.is_active:
+        return "active"
+    # The enrollment constraints require a valid end reason for every inactive row.
+    return type_cast(EnrollmentStatus, enrollment.end_reason)
+
+
 @dataclass(frozen=True)
 class StudentAnalytics:
     """Classroom-specific progress for one enrolled student."""
@@ -202,6 +214,7 @@ class StudentAnalytics:
     student_id: UUID
     username: str
     is_active_enrollment: bool
+    enrollment_status: EnrollmentStatus
     joined_at: datetime
     left_at: datetime | None
     sessions: int
@@ -305,6 +318,7 @@ def get_class_student_analytics(
                 student_id=student.id,
                 username=student.username,
                 is_active_enrollment=enrollment.is_active,
+                enrollment_status=_enrollment_status(enrollment),
                 joined_at=enrollment.joined_at,
                 left_at=enrollment.left_at,
                 sessions=sessions,
@@ -419,7 +433,7 @@ class StudentParticipation:
     student_id: UUID
     username: str
     is_active_enrollment: bool
-    enrollment_status: str
+    enrollment_status: EnrollmentStatus
     distinct_completed_locations: int
     target_locations: int
     participation_percent: int
@@ -524,13 +538,12 @@ def get_class_participation(
     results: list[StudentParticipation] = []
     for enrollment, student in enrollments:
         count, active_days = completions.get(student.id, (0, 0))
-        status = "active" if enrollment.is_active else str(enrollment.end_reason)
         results.append(
             StudentParticipation(
                 student_id=student.id,
                 username=student.username,
                 is_active_enrollment=enrollment.is_active,
-                enrollment_status=status,
+                enrollment_status=_enrollment_status(enrollment),
                 distinct_completed_locations=count,
                 target_locations=target_locations,
                 sessions=sessions.get(student.id, 0),
