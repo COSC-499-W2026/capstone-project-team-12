@@ -69,8 +69,8 @@ def quit_game(student_id: UUID, game_id: UUID, db: Session) -> GameStatus:
 
     Points already earned stay, and the unfinished locations are skipped (session_ended), so the
     next game today in the same mode draws them first (A11). Quit is a game action, so
-    last_activity_at is the quit time; that draw relies on it. The same errors as pause_game, so
-    quitting twice is 409 SESSION_NOT_ACTIVE. Flushed; doesn't commit.
+    last_activity_at is the quit time, and so is ended_at, which that draw uses. The same errors
+    as pause_game, so quitting twice is 409 SESSION_NOT_ACTIVE. Flushed; doesn't commit.
     """
     game = lock_open_game(student_id, game_id, db)
     abandon_sessions(
@@ -90,8 +90,8 @@ def reset_game(student_id: UUID, game_id: UUID, db: Session) -> StartedGame:
     At most max_resets_per_day (3) per local day: 409 RESET_LIMIT_REACHED. The new game is drawn
     with no carry-over, so a reset rerolls. The draw and the first clue's link come before
     anything is written, so NOT_ENOUGH_CONTENT or a missing recording leave the current game as
-    it is. The old game is abandoned with end_reason reset and last_activity_at now (the daily
-    limit counts it by that time); points already earned stay. The same lookup errors as
+    it is. The old game is abandoned with end_reason reset and last_activity_at and ended_at now
+    (the daily limit counts it by ended_at); points already earned stay. The same lookup errors as
     pause_game. Flushed; doesn't commit.
     """
     # the student's lock first, then the game, the same order as starting a game, so a reset
@@ -119,15 +119,14 @@ def reset_game(student_id: UUID, game_id: UUID, db: Session) -> StartedGame:
 
 
 def _resets_today(student_id: UUID, db: Session) -> int:
-    # in any mode: the limit is per student. A reset is a game action, so last_activity_at is
-    # when it happened.
+    # in any mode: the limit is per student
     count = db.scalar(
         select(func.count())
         .select_from(GameSession)
         .where(
             GameSession.student_id == student_id,
             GameSession.end_reason == SessionEndReason.RESET,
-            GameSession.last_activity_at >= start_of_today(),
+            GameSession.ended_at >= start_of_today(),
         )
     )
     return count or 0

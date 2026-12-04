@@ -177,7 +177,6 @@ def _carried_over(
     db: Session,
 ) -> list[UUID]:
     """Unplayed locations of the last game in this mode, if it was quit today, by position."""
-    # Quit is a game action, so last_activity_at is when the game was quit.
     last = db.scalar(
         select(GameSession)
         .where(
@@ -187,12 +186,14 @@ def _carried_over(
             GameSession.difficulty == difficulty,
             GameSession.state.not_in(OPEN_SESSION_STATES),
         )
-        .order_by(GameSession.last_activity_at.desc())
+        # ended_at_matches_state: a finished game always has ended_at, so no null sorts first
+        .order_by(GameSession.ended_at.desc())
         .limit(1)
     )
     if last is None or last.end_reason != SessionEndReason.QUIT:
         return []
-    if last.last_activity_at < start_of_today():
+    assert last.ended_at is not None
+    if last.ended_at < start_of_today():
         return []
     return list(
         db.scalars(
