@@ -13,7 +13,9 @@ reservation, the route rolls back and calls `release_photo` in a new transaction
 
 Lock order, as everywhere: the user, then the game, then the location (then its attempt). Every
 step locks the user first, because scoring needs that lock: taking it only when finishing would
-put it after the game, the reverse of start and reset.
+put it after the game, the reverse of start and reset. Each step then checks the locked account
+is still active (`_lock_player`), because the sign-in check reads it without a lock: an account
+deleted meanwhile (A21) has had its photos deleted, so none may be saved, read or replayed after.
 """
 
 from collections.abc import Callable
@@ -140,11 +142,12 @@ def begin_photo(
     started = monotonic()  # the queue counts the attempt's timeout from here
     read = _read(photo)
     if key is not None:
-        lock_user(student_id, db)
+        _lock_player(student_id, db)
         lock_game(student_id, game_id, db)
         replayed = find_replay(game_id, key, _checked(read)[1], db)
         if replayed is not None:
-            # stored with the result; only the purge job (not built yet) would clear it
+            # stored with the result; deleting the account clears it, but a deleted account is
+            # refused above, and the purge job (not built yet) will clear it too
             if replayed.response_json is None:  # pragma: no cover
                 raise RuntimeError("A finished photo attempt has no stored response")
             return PhotoReplay(replayed.response_json)
@@ -215,7 +218,9 @@ def finish_photo(
     OCR_BUSY (with Retry-After) if the run is past the timeout. The first and last are proposed
     (A10 plan Q2): the spec only says the result is dropped. Nothing is counted then, and the
     caller rolls back (except SESSION_NOT_ACTIVE) and calls `release_photo` in a new
-    transaction, which also redoes a release `record_result` made here. Flushed; doesn't commit.
+    transaction, which also redoes a release `record_result` made here. 403 ACCOUNT_DISABLED if
+    the account was deactivated or deleted while the photo was read (deleting it already released
+    the attempt). Flushed; doesn't commit.
     """
     game, row = _lock_photographed_location(student_id, game_id, upload.location_id, db)
     if row is None:
@@ -245,7 +250,7 @@ def lock_photo_location(student_id: UUID, game_id: UUID, db: Session) -> Session
     attempt fails the location). An upload is a game action: sets last_activity_at. Flushed;
     doesn't commit.
     """
-    lock_user(student_id, db)
+    _lock_player(student_id, db)
     game = lock_open_game(student_id, game_id, db)
     if game.state == SessionState.PAUSED:
         raise session_not_active(game, "Resume the game before sending a photo")
@@ -266,7 +271,7 @@ def _lock_photographed_location(
     longer in Stage 2 (a shuffle replaced it, A9, or a result already finished it). Locks the
     user first (see the module docstring). The same lookup errors as `lock_open_game`, so a game
     that ended meanwhile is 409 SESSION_NOT_ACTIVE."""
-    lock_user(student_id, db)
+    _lock_player(student_id, db)
     game = lock_open_game(student_id, game_id, db)
     row = db.scalar(
         select(SessionLocation)
@@ -277,6 +282,14 @@ def _lock_photographed_location(
     if row is None or row.status != LocationStatus.VERIFYING:
         return game, None
     return game, row
+
+
+def _lock_player(student_id: UUID, db: Session) -> None:
+    """Lock the student (see the module docstring); 403 ACCOUNT_DISABLED if their account was
+    deactivated or deleted after the request's sign-in check."""
+    student = lock_user(student_id, db)
+    if student is None or not student.is_active:
+        raise AppError(ErrorCode.ACCOUNT_DISABLED, "Your account has been disabled.")
 
 
 def _feedback_codes(decision: Decision, progress: PhotoProgress) -> list[FeedbackCode]:

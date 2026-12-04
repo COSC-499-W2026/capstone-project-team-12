@@ -7,6 +7,7 @@ import hashlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from http import HTTPStatus
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -16,6 +17,7 @@ from fastapi.testclient import TestClient
 from httpx2 import Response
 from sqlalchemy import Engine, delete, func, select
 from sqlalchemy.orm import Session
+from verification_fixtures import DONE, MakeAttempt
 
 from app.accounts import anonymise as anonymise_module
 from app.accounts.interface import anonymise_user
@@ -33,10 +35,14 @@ from app.models.enums import (
     InvitationStatus,
     Language,
     LocationStatus,
+    PhotoAttemptStatus,
+    PhotoResult,
     UserRole,
 )
 from app.models.game import GameSession, SessionLocation
+from app.models.verification import PhotoAttempt
 from app.services.email import EmailService
+from app.services.storage import get_storage_service
 
 # a completed location with the last position the student sent there
 PLAYED = {
@@ -50,6 +56,29 @@ PLAYED = {
 
 def count(db: Session, model: type[EmailToken] | type[EmailOutbox], user: User) -> int:
     return db.scalar(select(func.count()).select_from(model).where(model.user_id == user.id)) or 0
+
+
+@pytest.fixture
+def photo_of(
+    stored_media_dir: Path,
+    make_game_session: Callable[..., GameSession],
+    make_session_location: Callable[..., SessionLocation],
+    make_photo_attempt: MakeAttempt,
+) -> Callable[[User], PhotoAttempt]:
+    """A read sign photo in a new game of the student, its file in the test's media folder."""
+
+    def make(student: User) -> PhotoAttempt:
+        game = make_game_session(student)
+        location = make_session_location(game, 1, status=LocationStatus.VERIFYING)
+        return make_photo_attempt(
+            location,
+            **DONE,
+            photo_path=get_storage_service().save(b"a sign photo", ".jpg"),
+            ocr_raw_text="SCI 333",
+            response_json={"result": "no_match"},
+        )
+
+    return make
 
 
 def test_a_student_is_anonymised_and_keeps_their_results(
@@ -132,6 +161,52 @@ def test_a_student_is_anonymised_and_keeps_their_results(
         student.id,
         {"role": "student"},
     )
+
+
+def test_deleting_a_student_deletes_their_photos_and_keeps_the_results(
+    db: Session,
+    admin: User,
+    make_user: Callable[..., User],
+    photo_of: Callable[[User], PhotoAttempt],
+    stored_media_dir: Path,
+    delete_user: Callable[..., Response],
+) -> None:
+    # Proposal Test Case 1 (photo part), with the real photo deletion
+    student, other = make_user(), make_user()
+    photo, others = photo_of(student), photo_of(other)
+    others_photo = others.photo_path
+
+    response = delete_user(admin, student.id, student.username)
+
+    assert response.status_code == HTTPStatus.NO_CONTENT, response.text
+    for attempt in (photo, others):
+        db.refresh(attempt)
+    assert (photo.photo_path, photo.ocr_raw_text, photo.response_json) == (None, None, None)
+    assert (photo.status, photo.result) == (PhotoAttemptStatus.DONE, PhotoResult.NO_MATCH)
+    # only the other student's photo is left
+    assert [path.name for path in stored_media_dir.iterdir()] == [others_photo]
+    assert (others.photo_path, others.ocr_raw_text) == (others_photo, "SCI 333")
+
+
+def test_a_refused_deletion_keeps_the_photos(
+    db: Session,
+    admin: User,
+    make_user: Callable[..., User],
+    photo_of: Callable[[User], PhotoAttempt],
+    stored_media_dir: Path,
+    delete_user: Callable[..., Response],
+    assert_error: Callable[[Response, int, ErrorCode], None],
+) -> None:
+    student = make_user()
+    photo = photo_of(student)
+    kept = photo.photo_path
+
+    response = delete_user(admin, student.id, student.username.upper())
+
+    assert_error(response, HTTPStatus.UNPROCESSABLE_ENTITY, ErrorCode.USERNAME_MISMATCH)
+    db.refresh(photo)
+    assert (photo.photo_path, photo.ocr_raw_text) == (kept, "SCI 333")
+    assert [path.name for path in stored_media_dir.iterdir()] == [kept]
 
 
 def test_an_owner_of_an_active_class_is_refused_until_it_is_transferred_or_archived(
@@ -273,7 +348,7 @@ def test_anonymise_user_does_not_commit(
 ) -> None:
     target = make_user()
 
-    # the photo deletion is a no-op, so it isn't replaced
+    # the real photo deletion runs too (the account has no photos, so no file is touched)
     anonymise_user(admin.id, target.id, target.username, db)
 
     assert "commit" not in transaction_calls
