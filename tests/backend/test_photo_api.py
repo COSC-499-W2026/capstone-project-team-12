@@ -446,7 +446,7 @@ def test_a_server_error_releases_the_attempt(
 
 def test_an_admin_photo_is_refused_before_ocr(
     db: Session,
-    upload: Callable[..., Response],
+    send_photo: Callable[..., Response],
     verifying_game: Callable[..., GameSession],
     ocr_reads: Callable[..., list[int]],
     assert_error: Callable[[Response, int, ErrorCode], None],
@@ -458,7 +458,7 @@ def test_an_admin_photo_is_refused_before_ocr(
     db.commit()
     reads = ocr_reads(("SCI 333", 0.92))
 
-    assert_error(upload(game), HTTPStatus.FORBIDDEN, ErrorCode.FORBIDDEN_ROLE)
+    assert_error(send_photo(game), HTTPStatus.FORBIDDEN, ErrorCode.FORBIDDEN_ROLE)
 
-    row = location(game, 1, db)
+    row = location_at(game, 1, db)
     assert (reads, row.attempts_used, attempts_of(row, db)) == ([], 0, [])
