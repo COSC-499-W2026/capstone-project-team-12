@@ -6,6 +6,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import pytest
+from content_fixtures import only_eligible
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -113,13 +114,19 @@ def test_uncompleted_locations_come_first(
     assert _completed(student.id, Language.KO, BASIC, db) == set()
 
 
+@pytest.mark.parametrize(
+    "groups",
+    [[slice(0, 4)], [slice(0, 4), slice(4, 8)]],
+    ids=["too few in total", "no building big enough"],
+)
 def test_not_enough_eligible_locations(
     db: Session,
     make_user: Callable[..., User],
     eligible: list[UUID],
     monkeypatch: pytest.MonkeyPatch,
+    groups: list[slice],
 ) -> None:
-    monkeypatch.setattr(content, "eligible_location_ids", lambda *_: frozenset(eligible[:4]))
+    only_eligible(monkeypatch, *(eligible[group] for group in groups))
 
     with pytest.raises(AppError) as raised:
         draw_locations(make_user().id, None, JA, BASIC, db)
@@ -146,7 +153,7 @@ def test_snapshot_failures_are_skipped(
             raise content.LocationNotEligibleError(location_id)
         return real_snapshot(location_id, language, difficulty, db)
 
-    monkeypatch.setattr(content, "eligible_location_ids", lambda *_: frozenset(six))
+    only_eligible(monkeypatch, six)
     monkeypatch.setattr(content, "location_snapshot", snapshot)
     # try the failing ones first, so they are always reached
     monkeypatch.setattr("app.game.draw.random.shuffle", lambda ids: ids.sort(key=six.index))
@@ -278,8 +285,8 @@ def test_carried_location_no_longer_eligible_is_left_out(
 ) -> None:
     student = make_user()
     quit_game(student)
-    monkeypatch.setattr(
-        content, "eligible_location_ids", lambda *_: frozenset(eligible) - {eligible[1]}
+    only_eligible(
+        monkeypatch, (location_id for location_id in eligible if location_id != eligible[1])
     )
 
     drawn = _ids(draw_locations(student.id, None, JA, BASIC, db))
@@ -329,7 +336,7 @@ def test_replacements_skip_the_excluded_locations_and_prefer_new_ones(
         points_awarded=100,
         completed_at=datetime.now(UTC),
     )
-    monkeypatch.setattr(content, "eligible_location_ids", lambda *_: frozenset(eligible[:7]))
+    only_eligible(monkeypatch, eligible[:7])
 
     drawn = _ids(draw_replacements(student.id, JA, BASIC, eligible[:4], 3, db))
 
@@ -342,14 +349,53 @@ def test_replacements_skip_the_excluded_locations_and_prefer_new_ones(
 
 
 def test_drawing_only_reads(
-    db: Session, make_user: Callable[..., User], transaction_calls: list[str]
+    db: Session,
+    make_user: Callable[..., User],
+    eligible: list[UUID],
+    transaction_calls: list[str],
 ) -> None:
     student = make_user()
     transaction_calls.clear()  # creating the user flushed
 
     draw_locations(student.id, None, JA, BASIC, db)
+    draw_replacements(student.id, JA, BASIC, eligible[:5], 1, db)
 
     assert transaction_calls == []
+
+
+def test_a_carry_over_keeps_its_building(
+    db: Session,
+    make_user: Callable[..., User],
+    quit_game: Callable[..., GameSession],
+    eligible: list[UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the quit game is in building 0; building 1 has more the student hasn't completed
+    student = make_user()
+    quit_game(student)
+    only_eligible(monkeypatch, eligible[:6], eligible[6:20])
+
+    drawn = _ids(draw_locations(student.id, None, JA, BASIC, db))
+
+    assert drawn[:2] == eligible[1:3]
+    assert set(drawn) <= set(eligible[:6])
+
+
+def test_a_carry_over_whose_building_is_too_small_now_is_dropped(
+    db: Session,
+    make_user: Callable[..., User],
+    quit_game: Callable[..., GameSession],
+    eligible: list[UUID],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # the quit game's building has only 4 eligible locations left, so another one is drawn
+    student = make_user()
+    quit_game(student)
+    only_eligible(monkeypatch, eligible[:4], eligible[4:12])
+
+    drawn = _ids(draw_locations(student.id, None, JA, BASIC, db))
+
+    assert set(drawn) <= set(eligible[4:12])
 
 
 def _only_carry_over_could_pick(monkeypatch: pytest.MonkeyPatch, eligible: list[UUID]) -> None:

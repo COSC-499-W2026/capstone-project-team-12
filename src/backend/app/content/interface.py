@@ -15,12 +15,16 @@ disagree. Each function selects only the columns it needs, so no `Location` is l
 the caller's session. Every function here only reads: it never commits, rolls back or explicitly
 flushes the caller's session (the automatic flush before a query is fine).
 
+`location_buildings` gives the building of any location, eligible or not, so a Basic game keeps
+its building after its own locations stop qualifying.
+
 The code is in app.content.eligibility; this module only re-exports it.
 
 No row is locked. A content manager may deactivate a location or move a clue's primary recording
 while a game is drawing: `location_snapshot` checks eligibility again, so a location that stopped
-qualifying after `eligible_location_ids` read it is refused, and game draws another. A snapshot
-already taken keeps its recording, because recordings are never deleted while a game uses them.
+qualifying after `eligible_location_buildings` read it is refused, and game draws another. A
+snapshot already taken keeps its recording, because recordings are never deleted while a game uses
+them.
 
 A snapshot holds the answers. It is for the server only and must never appear in a
 student-facing response, error message or log.
@@ -40,6 +44,7 @@ from app.content.eligibility import (
     eligible_location_buildings,
     eligible_location_ids,
     is_location_active,
+    location_buildings,
     location_snapshot,
 )
 from app.models.enums import Difficulty, Language
@@ -53,5 +58,6 @@ __all__ = [
     "eligible_location_buildings",
     "eligible_location_ids",
     "is_location_active",
+    "location_buildings",
     "location_snapshot",
 ]

@@ -6,6 +6,7 @@ AudioService for IDs, so they don't depend on how content is stored. A test that
 or shuffles a game asks `playable_location_ids` for the language and difficulty it plays, even
 when it doesn't use the IDs, so that there is content to draw. A test that needs a deactivated
 location asks `deactivated_location_id` for one instead of making up an id.
+A draw test that needs locations in chosen buildings fakes them with `only_eligible`.
 
 The fixtures make real rows. The first time a test asks for playable locations they make 30
 active ones, 67 m apart, shared by every language and difficulty; each language and difficulty
@@ -14,7 +15,8 @@ phrase. Rows made through the `db` fixture are rolled back with it; the `committ
 commit theirs and delete them after the test.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Set as AbstractSet
 from contextlib import AbstractContextManager, contextmanager
 from itertools import count
 from typing import NamedTuple
@@ -25,6 +27,7 @@ from conftest import location_row
 from sqlalchemy import Engine, and_, delete, func, select, tuple_, update
 from sqlalchemy.orm import Session
 
+from app.content import interface as content
 from app.content.clue_audio import UPLOAD_PROVIDER
 from app.models.content import AudioAsset, Clue, FeedbackAudio, Location
 from app.models.enums import Difficulty, FeedbackCode, Language
@@ -263,6 +266,31 @@ def limit_playable_locations(
         db.execute(update(AudioAsset).where(others).values(is_primary=False))
 
     return limit
+
+
+def only_eligible(
+    monkeypatch: pytest.MonkeyPatch,
+    *groups: Iterable[UUID],
+    ineligible: AbstractSet[UUID] = frozenset(),
+) -> None:
+    """Make only these locations eligible, each group in a building of its own; the ones in
+    `ineligible` keep their building but stop being eligible."""
+    buildings = {
+        location_id: f"B{number:02}" for number, group in enumerate(groups) for location_id in group
+    }
+    eligible = {
+        location_id: code
+        for location_id, code in buildings.items()
+        if location_id not in ineligible
+    }
+    monkeypatch.setattr(content, "eligible_location_buildings", lambda *_: eligible)
+    monkeypatch.setattr(
+        content,
+        "location_buildings",
+        lambda ids, _: {
+            location_id: buildings[location_id] for location_id in ids if location_id in buildings
+        },
+    )
 
 
 @pytest.fixture
