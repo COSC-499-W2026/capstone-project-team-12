@@ -283,6 +283,7 @@ def test_the_last_location_completes_the_game(
     assert game.state == SessionState.COMPLETED
 
 
+@pytest.mark.parametrize("key", [KEY, None], ids=["key", "no key"])
 @pytest.mark.parametrize(
     ("data", "status", "code"),
     [
@@ -314,11 +315,12 @@ def test_a_refused_file_uses_no_attempt(
     data: bytes,
     status: int,
     code: ErrorCode,
+    key: str | None,
 ) -> None:
     game = verifying_game()
     reads = ocr_reads(("SCI 333", 0.92))
 
-    assert_error(upload(game, data, KEY), status, code)
+    assert_error(upload(game, data, key), status, code)
 
     assert reads == []
     db.expire_all()
@@ -326,7 +328,8 @@ def test_a_refused_file_uses_no_attempt(
     assert attempts_of(location(game, 1, db), db) == []
     assert game.last_activity_at == AN_HOUR_AGO  # rolled back: not a game action
     commits = transaction_calls.count("commit")
-    assert upload(game, key=KEY).json()["attempt"] == 1  # the key can be sent again
+    # a photo sent again gets the first attempt, with the same key if it had one
+    assert upload(game, key=key).json()["attempt"] == 1
     assert transaction_calls.count("commit") - commits == 2
 
 
