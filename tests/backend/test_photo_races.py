@@ -50,6 +50,7 @@ from app.models.engagement import (
 from app.models.enums import Difficulty, Language, LocationStatus, PointsSourceType, UserRole
 from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
+from app.verification import ocr_queue as queue_module
 from app.verification.ocr_queue import OcrQueue
 
 # pytest_plugins in conftest imports it at run time, so pytest rewrites it
@@ -171,7 +172,7 @@ def held_reads(
     ocr_reads: Callable[..., list[int]], monkeypatch: pytest.MonkeyPatch
 ) -> Queue[threading.Event]:
     """As each OCR read starts, it puts an event here and waits until the test sets it, then
-    sees SIGN. Game gets a new OCR queue of the spec's size (not the one-place `ocr_queue`,
+    sees SIGN. Uploads get a new OCR queue of the spec's size (not the one-place `ocr_queue`,
     which would turn a second upload away as OCR_BUSY), so no other test's upload holds a place
     in it."""
     started: Queue[threading.Event] = Queue()
@@ -183,7 +184,7 @@ def held_reads(
 
     ocr_reads(SIGN, during=wait_for_the_test)
     ocr_queue = OcrQueue()
-    monkeypatch.setattr(game_photo, "get_ocr_queue", lambda: ocr_queue)
+    monkeypatch.setattr(queue_module, "get_ocr_queue", lambda: ocr_queue)
     return started
 
 
