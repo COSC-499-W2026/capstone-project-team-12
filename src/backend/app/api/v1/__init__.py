@@ -19,6 +19,7 @@ from app.api.v1.email_links import email_links_router
 from app.api.v1.games import games_router
 from app.api.v1.invitations import invitations_router
 from app.api.v1.me import me_classes_router, me_router
+from app.api.v1.me_engagement import me_engagement_router
 from app.api.v1.media import media_router
 from app.api.v1.verification import verification_router
 from app.errors import error_responses
@@ -43,6 +44,7 @@ for router in (
     email_links_router,
     games_router,
     me_router,
+    me_engagement_router,
     invitations_router,
     media_router,
     verification_router,
