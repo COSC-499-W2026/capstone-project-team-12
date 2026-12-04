@@ -198,7 +198,7 @@ def test_no_token_gets_401(client: TestClient) -> None:
         {"difficulty": 1},
         {"difficulty": 1, "language": "ja", "class_id": str(uuid4())},
         {"language": "ja"},
-        {"difficulty": 4, "language": "ja"},
+        # a difficulty other than 1, 2 or 3: test_difficulty_levels.py (A18 Test Case 2)
         {"difficulty": 1, "language": "xx"},
         {"difficulty": 1, "class_id": "not-a-uuid"},
     ],
