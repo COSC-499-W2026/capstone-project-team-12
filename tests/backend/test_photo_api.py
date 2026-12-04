@@ -250,7 +250,7 @@ def test_a_refused_file_uses_no_attempt(
     [
         ({"status": LocationStatus.NAVIGATING}, ErrorCode.INVALID_STAGE),
         ({"attempts_used": 6}, ErrorCode.ATTEMPTS_EXHAUSTED),
-        ({"state": SessionState.PAUSED, "paused_at": AN_HOUR_AGO}, ErrorCode.SESSION_NOT_ACTIVE),
+        ({"state": SessionState.PAUSED}, ErrorCode.SESSION_NOT_ACTIVE),
         (
             {"state": SessionState.COMPLETED, "completed_at": AN_HOUR_AGO},
             ErrorCode.SESSION_NOT_ACTIVE,

@@ -132,8 +132,8 @@ def saved_game(
     test's session, so a refused request's rollback then only undoes the request. The daily
     challenge targets are fixed, so point totals are exact."""
 
-    def make(*args: Any, **fields: Any) -> GameSession:
-        game = verifying_game(*args, **fields)
+    def make(**fields: Any) -> GameSession:
+        game = verifying_game(**fields)
         db.commit()
         return game
 
