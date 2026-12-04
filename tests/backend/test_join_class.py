@@ -13,7 +13,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.engagement import interface as engagement
+from app.engagement import enrolment
 from app.errors import ErrorCode
 from app.models.accounts import ClassStaff, User
 from app.models.engagement import AccessCode, Class, ClassEnrollment
@@ -115,7 +115,7 @@ def test_join_checks_the_user_row_after_locking(
 ) -> None:
     student = make_user()
     access_code = make_access_code(make_class())
-    lock_user = engagement.lock_user
+    lock_user = enrolment.lock_user
 
     def disable_before_lock(student_id: UUID, session: Session) -> User | None:
         # Bypass the ORM so the authenticated User still has its old value.
@@ -126,7 +126,7 @@ def test_join_checks_the_user_row_after_locking(
         assert student.is_active
         return lock_user(student_id, session)
 
-    monkeypatch.setattr(engagement, "lock_user", disable_before_lock)
+    monkeypatch.setattr(enrolment, "lock_user", disable_before_lock)
 
     assert_error(join_as(client, student, access_code.code), 403, ErrorCode.ACCOUNT_DISABLED)
     assert (
