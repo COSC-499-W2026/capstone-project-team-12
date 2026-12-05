@@ -92,3 +92,18 @@ def test_photo_uploads_are_limited_per_user(
     assert response.json()["error"]["code"] == ErrorCode.RATE_LIMITED
     assert "Retry-After" in response.headers
     assert client.post(url, headers=bob).status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+
+
+def test_admin_photo_upload_is_refused_before_it_counts(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    admin: User,
+    auth_headers: Callable[[User], dict[str, str]],
+) -> None:
+    monkeypatch.setattr(get_settings(), "photo_uploads_per_user", 1)
+    url = f"/api/v1/games/{uuid4()}/verification/photo"
+    headers = auth_headers(admin)
+    for _ in range(2):
+        response = client.post(url, headers=headers)
+        assert response.status_code == HTTPStatus.FORBIDDEN
+        assert response.json()["error"]["code"] == ErrorCode.FORBIDDEN_ROLE
