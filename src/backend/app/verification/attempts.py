@@ -166,13 +166,12 @@ def record_result(
 ) -> PhotoAttempt | None:
     """Write an OCR run's result to its attempt, now `done`, and return the attempt.
 
-    None if the run's attempt was released (`error`): already, by a request that read it after
-    the timeout or by `purge.delete_user_photos` (the account was deleted during the run), or
-    here, flushed, because the run is past the timeout now. The result is dropped either way and
-    the attempt isn't counted, and the caller answers all of these the same way (503 OCR_BUSY).
-    The release made here must stick: the caller commits it, or rolls back and releases the
-    attempt again with `discard` in a new transaction. A run's attempt is only ever finished by
-    that run, so None never means its result was written.
+    None if the run timed out: its attempt was already released (`error`, by a request that
+    read it after the timeout), or the run is past the timeout now and its attempt is released
+    here, flushed. The result is dropped either way and the attempt isn't counted, and the
+    caller answers both the same way. The release made here must stick: the caller commits it,
+    or rolls back and releases the attempt again with `discard` in a new transaction. A run's
+    attempt is only ever finished by that run, so None never means its result was written.
 
     The caller has locked the game and the attempt's location, and checked that the location is
     still in Stage 2; the game counts the attempt in the same transaction. Flushed; doesn't

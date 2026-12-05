@@ -13,8 +13,8 @@ reservation, the route rolls back and calls `release_photo` in a new transaction
 
 Lock order, as everywhere: the user, then the game, then the location (then its attempt). Every
 step locks the user first, because scoring needs that lock: taking it only when finishing would
-put it after the game, the reverse of start and reset. Each step then checks the locked account
-is still active (`_lock_player`), because the sign-in check reads it without a lock: an account
+put it after the game, the reverse of start and reset. Each step locks it with
+`lock_active_user`, because the sign-in check reads the account without a lock: an account
 deleted meanwhile (A21) has had its photos deleted, so none may be saved, read or replayed after.
 """
 
@@ -41,7 +41,7 @@ from app.game.summary import GameSummary, summary_of
 from app.models.enums import FeedbackCode, Language, LocationStatus, PhotoResult, SessionState
 from app.models.game import GameSession, SessionLocation
 from app.services.audio import get_audio_service
-from app.services.locks import lock_user
+from app.services.locks import lock_active_user
 from app.verification.interface import (
     Decision,
     OcrPlace,
@@ -147,7 +147,7 @@ def begin_photo(
     started = monotonic()
     read = _read(photo)
     if key is not None:
-        _lock_player(student_id, db)
+        lock_active_user(student_id, db)
         lock_game(student_id, game_id, db)
         replayed = find_replay(game_id, key, _checked(read)[1], db)
         if replayed is not None:
@@ -259,7 +259,7 @@ def lock_photo_location(student_id: UUID, game_id: UUID, db: Session) -> Session
     attempt fails the location). An upload is a game action: sets last_activity_at. Flushed;
     doesn't commit.
     """
-    _lock_player(student_id, db)
+    lock_active_user(student_id, db)
     game = lock_open_game(student_id, game_id, db)
     if game.state == SessionState.PAUSED:
         raise session_not_active(game, "Resume the game before sending a photo")
@@ -280,7 +280,7 @@ def _lock_photographed_location(
     longer in Stage 2 (a shuffle replaced it, A9, or a result already finished it). Locks the
     user first (see the module docstring). The same lookup errors as `lock_open_game`, so a game
     that ended meanwhile is 409 SESSION_NOT_ACTIVE."""
-    _lock_player(student_id, db)
+    lock_active_user(student_id, db)
     game = lock_open_game(student_id, game_id, db)
     row = db.scalar(
         select(SessionLocation)
@@ -291,14 +291,6 @@ def _lock_photographed_location(
     if row is None or row.status != LocationStatus.VERIFYING:
         return game, None
     return game, row
-
-
-def _lock_player(student_id: UUID, db: Session) -> None:
-    """Lock the student (see the module docstring); 403 ACCOUNT_DISABLED if their account was
-    deactivated or deleted after the request's sign-in check."""
-    student = lock_user(student_id, db)
-    if student is None or not student.is_active:
-        raise AppError(ErrorCode.ACCOUNT_DISABLED, "Your account has been disabled.")
 
 
 def _feedback_codes(decision: Decision, progress: PhotoProgress) -> list[FeedbackCode]:
