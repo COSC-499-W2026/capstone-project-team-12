@@ -298,7 +298,7 @@ def test_a_cleared_attempt_is_not_found_again(
 
 
 def test_the_job_locks_only_attempts_and_skips_locked_ones(
-    db: Session, statements: list[str]
+    db: Session, stored_media_dir: Path, statements: list[str]
 ) -> None:
     purge_old_photos(BATCH, db)
     clear_old_responses(BATCH, db)
@@ -309,9 +309,13 @@ def test_the_job_locks_only_attempts_and_skips_locked_ones(
 
 
 @pytest.mark.parametrize(
-    ("locations", "code"),
-    [(2, ErrorCode.INVALID_STAGE), (1, ErrorCode.SESSION_NOT_ACTIVE)],
-    ids=["moved on", "game completed"],
+    ("locations", "arrived", "code"),
+    [
+        (2, False, ErrorCode.INVALID_STAGE),
+        (2, True, ErrorCode.STATE_CHANGED),
+        (1, False, ErrorCode.SESSION_NOT_ACTIVE),
+    ],
+    ids=["moved on", "moved on to Stage 2", "game completed"],
 )
 def test_a_repeated_key_after_its_response_was_cleared_is_a_new_upload(
     db: Session,
@@ -321,22 +325,28 @@ def test_a_repeated_key_after_its_response_was_cleared_is_a_new_upload(
     freeze_clock: Callable[..., None],
     assert_error: Callable[[Response, int, ErrorCode], None],
     locations: int,
+    arrived: bool,
     code: ErrorCode,
 ) -> None:
     game = saved_game(locations=locations)
     reads = ocr_reads(("SCI 333", 0.92))
     assert send_photo(game, key=KEY).status_code == HTTPStatus.OK
+    if arrived:
+        location_at(game, 2, db).status = LocationStatus.VERIFYING
+        db.commit()
     freeze_clock(NOW + timedelta(hours=24) + A_SECOND, PURGE)
     clear_old_responses(BATCH, db)
     reads.clear()
 
     again = send_photo(game, key=KEY)
 
-    # refused like any new photo of a finished location: no replay, no OCR, no attempt used
+    # refused like any new photo of a finished location, never taken as a photo of the next
+    # one: no replay, no OCR, no attempt used
     assert_error(again, HTTPStatus.CONFLICT, code)
     assert reads == []
     db.expire_all()
-    assert len(attempts_of(location_at(game, 1, db), db)) == 1
+    rows = [location_at(game, position, db) for position in range(1, locations + 1)]
+    assert [len(attempts_of(row, db)) for row in rows] == [1] + [0] * (locations - 1)
 
 
 def test_the_command_clears_everything_due_one_batch_at_a_time(
