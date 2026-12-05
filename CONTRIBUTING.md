@@ -54,7 +54,8 @@ CI automatically checks:
 - Ruff formatting
 - mypy type checking
 - Alembic migrations
-- the dependency rules and that the OpenAPI document can be generated
+- the dependency rules (`utils/dep_graph.py`) and that the OpenAPI document can be generated
+- a stacked PR (its base is another PR's branch) has no merge commits: update it with rebase
 - pytest
 - test coverage
 
