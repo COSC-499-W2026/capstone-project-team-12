@@ -2,11 +2,14 @@
 
 from collections.abc import Callable
 from datetime import UTC, datetime
+from http import HTTPStatus
 
 from fastapi.testclient import TestClient
+from httpx2 import Response
 from sqlalchemy.orm import Session
 
 from app.engagement.interface import list_staff_classes
+from app.errors import ErrorCode
 from app.models.accounts import User
 from app.models.engagement import Class
 from app.models.enums import ClassStaffRole, UserRole
@@ -83,6 +86,19 @@ def test_user_without_staff_assignments_gets_empty_list(
 
     assert response.status_code == 200
     assert response.json() == []
+
+
+def test_admin_cannot_list_classes(
+    client: TestClient,
+    auth_headers: Callable[[User], dict[str, str]],
+    make_user: Callable[..., User],
+    assert_error: Callable[[Response, int, ErrorCode], None],
+) -> None:
+    admin = make_user(role=UserRole.ADMIN)
+
+    response = client.get(URL, headers=auth_headers(admin))
+
+    assert_error(response, HTTPStatus.FORBIDDEN, ErrorCode.FORBIDDEN_ROLE)
 
 
 def test_listing_requires_authentication(client: TestClient) -> None:
