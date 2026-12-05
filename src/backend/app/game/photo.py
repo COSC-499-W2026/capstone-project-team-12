@@ -11,11 +11,13 @@ queue), `read_photo_sign` (OCR through the photo's ticket, outside any transacti
 `finish_photo` (the result counted and its response stored). If anything fails after the
 reservation, the route rolls back and calls `release_photo` in a new transaction.
 
-Lock order, as everywhere: the user, then the game, then the location (then its attempt). Every
-step locks the user first, because scoring needs that lock: taking it only when finishing would
-put it after the game, the reverse of start and reset. Each step locks it with
-`lock_active_user`, because the sign-in check reads the account without a lock: an account
-deleted meanwhile (A21) has had its photos deleted, so none may be saved, read or replayed after.
+Lock order, as everywhere: the user, then the game, then the location (then its attempt).
+`begin_photo` and `finish_photo` lock the user first, because scoring needs that lock: taking it
+only when finishing would put it after the game, the reverse of start and reset. They lock it
+with `lock_active_user`, because the sign-in check reads the account without a lock: an account
+deleted meanwhile (A21) has had its photos deleted, so none may be saved, counted or replayed
+after. A photo already in the OCR queue is still read, since `read_photo_sign` holds no lock and
+checks nothing; only its result is refused.
 """
 
 from collections.abc import Callable

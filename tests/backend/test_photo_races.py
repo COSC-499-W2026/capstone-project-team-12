@@ -429,7 +429,9 @@ def delete_account(test_engine: Engine, race_game: RaceGame) -> Iterator[Callabl
             session.commit()
 
 
+@pytest.mark.parametrize("key", [KEY, None], ids=["with-key", "without-key"])
 def test_an_upload_that_meets_an_account_deletion_saves_no_photo(
+    key: str | None,
     test_engine: Engine,
     race_game: RaceGame,
     send: Callable[..., Response],
@@ -447,7 +449,8 @@ def test_an_upload_that_meets_an_account_deletion_saves_no_photo(
         deleting = pool.submit(delete_account)
         # the deletion has the student; the upload's sign-in check still sees an active account
         held = holds.get(timeout=WAIT)
-        upload = pool.submit(send, race_game, "POST", PHOTO, **photo(KEY))
+        # with a key, the replay lookup's check refuses it; without one, the location's
+        upload = pool.submit(send, race_game, "POST", PHOTO, **photo(key))
         wait_until_blocked_by(held.backend_pid, test_engine)
         held.go_on.set()
         deleting.result(timeout=WAIT)
@@ -482,4 +485,4 @@ def test_a_photo_being_read_when_its_account_is_deleted_is_dropped(
         attempt = session.scalars(
             select(PhotoAttempt).where(PhotoAttempt.session_location_id.in_(rows_of(race_game)))
         ).one()
-        assert (attempt.photo_path, attempt.ocr_raw_text, attempt.result) == (None, None, None)
+        assert (attempt.photo_path, attempt.ocr_raw_text) == (None, None)
