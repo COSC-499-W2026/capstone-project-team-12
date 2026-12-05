@@ -1,11 +1,14 @@
-"""#18: no route with a game id lets a student reach another student's game.
+"""#18: no route with a game id lets anyone but its student reach a game: not another student,
+nor the owner or a TA of the game's class.
 
-Each one answers 404 NOT_FOUND, the same as for a game that doesn't exist, and changes nothing.
+Each one answers 404 NOT_FOUND, the same as for a game that doesn't exist, and changes nothing:
+not the game, not its location row, and no photo is saved.
 """
 
 from collections.abc import Callable
 from datetime import UTC, datetime
 from http import HTTPStatus
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -16,7 +19,9 @@ from test_student_responses import API_PREFIX
 from verification_fixtures import jpeg
 
 from app.errors import ErrorCode
-from app.models.accounts import User
+from app.models.accounts import ClassStaff, User
+from app.models.engagement import Class
+from app.models.enums import ClassStaffRole, UserRole
 from app.models.game import GameSession, SessionLocation
 
 # a valid request to each route with a game id, so it gets past validation to the owner check
@@ -44,7 +49,25 @@ def test_every_game_route_is_tried_with_another_students_game() -> None:
     assert set(GAME_REQUESTS) == {key for key in ROUTES if "{game_id}" in key[1]}
 
 
-@pytest.mark.usefixtures("ocr_queue", "stored_media_dir")
+def snapshot(game: GameSession, row: SessionLocation) -> tuple[Any, ...]:
+    """What a game route can change: the game and its current location row."""
+    return (
+        game.state,
+        game.current_position,
+        game.last_activity_at,
+        game.shuffles_used,
+        row.status,
+        row.attempts_used,
+        row.arrived_at,
+        row.last_lat,
+        row.last_lng,
+        row.last_ping_at,
+        row.location_id,
+    )
+
+
+@pytest.mark.usefixtures("ocr_queue")
+@pytest.mark.parametrize("intruder", ["another student", "class owner", "class TA"])
 @pytest.mark.parametrize(
     "method, path", [pytest.param(*key, id=" ".join(key)) for key in GAME_REQUESTS]
 )
@@ -53,21 +76,33 @@ def test_another_students_game_is_not_found(
     db: Session,
     auth_headers: Callable[[User], dict[str, str]],
     make_user: Callable[..., User],
+    make_class: Callable[..., Class],
+    make_class_staff: Callable[..., ClassStaff],
     navigating_game: Callable[..., tuple[GameSession, SessionLocation]],
     assert_error: Callable[..., None],
+    stored_media_dir: Path,
+    intruder: str,
     method: str,
     path: str,
 ) -> None:
-    game, _ = navigating_game(datetime.now(UTC))
+    school_class = make_class()
+    game, row = navigating_game(datetime.now(UTC), game={"class_id": school_class.id})
+    # require_player only refuses admins, so a teacher and a TA (a student account) reach lock_game
+    user = make_user(role=UserRole.STAFF) if intruder == "class owner" else make_user()
+    if intruder == "class owner":
+        make_class_staff(school_class, user)
+    elif intruder == "class TA":
+        make_class_staff(school_class, user, role=ClassStaffRole.ASSISTANT)
     # the refused request rolls back, which must not remove the game
     db.commit()
-    before = (game.state, game.current_position, game.last_activity_at)
+    before = snapshot(game, row)
     url = API_PREFIX + path.replace("{game_id}", str(game.id))
+    request = GAME_REQUESTS[(method, path)]
 
-    response = client.request(
-        method, url, headers=auth_headers(make_user()), **GAME_REQUESTS[(method, path)]
-    )
+    response = client.request(method, url, headers=auth_headers(user), **request)
 
     assert_error(response, HTTPStatus.NOT_FOUND, ErrorCode.NOT_FOUND)
     db.refresh(game)
-    assert (game.state, game.current_position, game.last_activity_at) == before
+    db.refresh(row)
+    assert snapshot(game, row) == before
+    assert list(stored_media_dir.rglob("*")) == []

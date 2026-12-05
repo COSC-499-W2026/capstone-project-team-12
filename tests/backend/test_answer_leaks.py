@@ -2,13 +2,16 @@
 no response or app log gives the answer away.
 
 test_student_responses.py checks the field names of the response schemas; this checks the values:
-no room number, accepted answer, location or building name, entrance coordinate or OCR reading of
-the game's locations in any body. The app's logs also hold no password, token or email address.
+no room number, accepted answer, location or building name, entrance coordinate (also rounded to
+4-6 decimals) or OCR reading of the game's locations in any body, refused requests included. The
+student's email is in no body the TA or the class leaderboard shows. The logs (every logger but
+SQLAlchemy's, which echoes query parameters) hold none of these and no password or token.
 """
 
 import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from http import HTTPStatus
 from typing import Any
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -20,6 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.errors import ErrorCode
 from app.models.accounts import ClassStaff, User
 from app.models.content import Location
 from app.models.engagement import AccessCode, Class
@@ -42,10 +46,37 @@ def secrets(game_id: UUID, db: Session) -> set[str]:
         location = db.get_one(Location, row.location_id)
         values |= {location.name, location.building_name, *location.accepted_answers}
         values |= set(row.accepted_answers_snapshot)
-        values |= {str(point[axis]) for point in row.gps_points_snapshot for axis in ("lat", "lng")}
+        coordinates = [point[axis] for point in row.gps_points_snapshot for axis in ("lat", "lng")]
+        values |= {str(round(value, digits)) for value in coordinates for digits in (4, 5, 6)}
+        values |= {str(value) for value in coordinates}
         if location.room_number:
             values |= {location.room_number, location.room_number.replace(" ", "")}
     return values
+
+
+def found(secrets: set[str], texts: list[str]) -> list[str]:
+    """The secrets that appear in any of the texts."""
+    return sorted(secret for secret in secrets if any(secret in text for text in texts))
+
+
+def logged(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Every captured log line but SQLAlchemy's. Fails if nothing was captured, so an empty
+    capture can't pass for a clean one (httpx2 logs each test client request at INFO)."""
+    lines = [
+        record.getMessage() + (record.exc_text or "")
+        for record in caplog.records
+        if not record.name.startswith("sqlalchemy")
+    ]
+    assert lines, "no log record captured"
+    return lines
+
+
+def test_the_log_scan_finds_a_logged_secret(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO)
+    logging.getLogger("uvicorn.error").info("login failed for password %s", PASSWORD)
+    logging.getLogger("sqlalchemy.engine.Engine").info("[parameters] %s", "ignored@example.com")
+
+    assert found({PASSWORD, "ignored@example.com"}, logged(caplog)) == [PASSWORD]
 
 
 def live_row(game_id: UUID, position: int, db: Session) -> SessionLocation:
@@ -71,8 +102,9 @@ def test_a_class_game_gives_nothing_away(
     make_access_code: Callable[..., AccessCode],
     send_photo: Callable[..., Response],
     ocr_reads: Callable[..., list[int]],
+    assert_error: Callable[..., None],
 ) -> None:
-    caplog.set_level(logging.DEBUG, logger="app")
+    caplog.set_level(logging.INFO)
     school_class = make_class()
     ta = make_user()
     make_class_staff(school_class, ta, role=ClassStaffRole.ASSISTANT)
@@ -83,6 +115,10 @@ def test_a_class_game_gives_nothing_away(
         assert response.is_success, response.text
         bodies.append(response.text)
         return response
+
+    def refuse(response: Response, status: HTTPStatus, code: ErrorCode) -> None:
+        assert_error(response, status, code)
+        bodies.append(response.text)
 
     def call(method: str, path: str, as_user: dict[str, str] | None = None, **body: Any) -> Any:
         response = keep(
@@ -125,6 +161,31 @@ def test_a_class_game_gives_nothing_away(
     status = call("GET", path)
     call("GET", f"{path}/current-location")
     call("POST", f"{path}/clue-plays", position=1, shuffles_used=status["shuffles_used"])
+
+    # refused requests at the first location: their error bodies are scanned too
+    entrance = live_row(game_id, 1, db).gps_points_snapshot[0]
+
+    def ping(lat: float) -> Response:
+        position_fix = {"lat": lat, "lng": entrance["lng"], "accuracy_m": 5}
+        return client.post(f"/api/v1{path}/navigation/ping", json=position_fix, headers=player)
+
+    def confirm(position: int) -> Response:
+        arrival = f"/api/v1{path}/navigation/confirm-arrival"
+        return client.post(arrival, json={"position": position}, headers=player)
+
+    conflict = HTTPStatus.CONFLICT
+    refuse(send_photo(game), conflict, ErrorCode.INVALID_STAGE)
+    refuse(confirm(1), conflict, ErrorCode.STALE_POSITION)
+    refuse(confirm(2), conflict, ErrorCode.STATE_CHANGED)
+    # about 1 km north of the entrance
+    keep(ping(entrance["lat"] + 0.01))
+    refuse(confirm(1), conflict, ErrorCode.NOT_WITHIN_RADIUS)
+    refuse(ping(entrance["lat"]), HTTPStatus.TOO_MANY_REQUESTS, ErrorCode.RATE_LIMITED)
+    # so the next ping comes after the minimum interval
+    interval = timedelta(seconds=get_settings().ping_min_interval_seconds)
+    live_row(game_id, 1, db).last_ping_at -= interval
+    db.flush()
+
     first = db.get_one(Location, arrive(1).location_id)
     assert first.room_number is not None
     ocr_reads((OTHER_ROOM, 0.95))
@@ -146,6 +207,8 @@ def test_a_class_game_gives_nothing_away(
     call("GET", f"{path}/summary")
     for page in ("games", "statistics", "engagement?language=ja", "achievements?language=ja"):
         call("GET", f"/me/{page}")
+    # from here on, bodies that other students (a TA can be one) see
+    shown_to_others = len(bodies)
     call("GET", f"/classes/{school_class.id}/leaderboard")
 
     # a TA can be a student account, so the class reports count as student responses
@@ -156,12 +219,7 @@ def test_a_class_game_gives_nothing_away(
         call("GET", f"{reports}/{report}", as_user=auth_headers(ta))
 
     answers = secrets(game_id, db)
-    leaks = sorted(secret for secret in answers if any(secret in body for body in bodies))
-    assert leaks == []
-    logged = "\n".join(
-        record.getMessage() + (record.exc_text or "")
-        for record in caplog.records
-        if record.name.startswith("app")
-    )
+    assert found(answers, bodies) == []
+    assert found({email}, bodies[shown_to_others:]) == []
     private = answers | refresh_tokens | {PASSWORD, access_token, email}
-    assert sorted(secret for secret in private if secret in logged) == []
+    assert found(private, logged(caplog)) == []
