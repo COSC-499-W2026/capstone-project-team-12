@@ -133,8 +133,11 @@ Feature code goes in one package per component from the architecture diagram: `a
 to them: `config`, `db`, `errors` (`AppError` and the error codes), `models` (all ORM models, since
 the schema is shared) and `services` (services used by several components, such as storage, email
 and rate limiting). So does the entry layer (`main`, `api`, and `cli` for the scheduled jobs). A component may
-use another component only through its `interface.py`; when two components need to notify each
-other, the router or CLI command calls both.
+use another component only through its `interface.py`, and components never import each other in a
+cycle. A flow across two components lives in a service of the component allowed to import the
+other (game ends a class's games through engagement), and the route calls that one service. Only
+the entry layer commits or rolls back the session. The full list of rules is at the top of
+`utils/dep_graph.py`.
 
 ```bash
 python utils/dep_graph.py --graph --check   # draw the graph and fail if a rule is broken (as in CI)
