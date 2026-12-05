@@ -50,7 +50,7 @@ jobs:
               chore: "chore",
               ci: "chore",
               style: "chore",
-              refactor: "chore",
+              refactor: "refactor",
             };
             // Labels copied from the linked issue
             const FROM_ISSUE = /^(area:.+|owner:.+|interface|M\d+)$/;
