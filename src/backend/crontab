@@ -1,5 +1,7 @@
 # Scheduled jobs run by supercronic in the scheduler container.
 # Jobs are added as they are implemented (see Technical Specification, Scheduled Jobs):
+# times are in the app's time zone (APP_TIMEZONE), not the container's UTC
+CRON_TZ=America/Vancouver
 * * * * *   python -m app.cli send-emails
 */5 * * * * python -m app.cli expire-sessions
 0 3 * * *   python -m app.cli purge-media

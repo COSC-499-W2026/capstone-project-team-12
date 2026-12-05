@@ -153,9 +153,13 @@ def test_an_attempt_still_being_read_is_released(
 
 
 @pytest.mark.parametrize(
-    ("age", "deleted"),
-    [(RETENTION + A_SECOND, True), (RETENTION, False)],
-    ids=["older than 90 days", "90 days old"],
+    ("days", "age", "deleted"),
+    [
+        (90, RETENTION + A_SECOND, True),
+        (90, RETENTION, False),
+        (30, timedelta(days=30) + A_SECOND, True),
+    ],
+    ids=["older than 90 days", "90 days old", "older than a lowered 30 days"],
 )
 def test_a_photo_is_deleted_once_it_is_older_than_the_retention_time(
     db: Session,
@@ -163,9 +167,12 @@ def test_a_photo_is_deleted_once_it_is_older_than_the_retention_time(
     location: SessionLocation,
     stored_photo: MakeAttempt,
     freeze_clock: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    days: int,
     age: timedelta,
     deleted: bool,
 ) -> None:
+    monkeypatch.setattr(get_settings(), "photo_retention_days", days)
     freeze_clock(STARTED, PURGE)
     attempt = stored_photo(location, created_at=STARTED - age)
     path, kept = attempt.photo_path, _statistics(attempt)
@@ -184,23 +191,6 @@ def test_a_photo_is_deleted_once_it_is_older_than_the_retention_time(
         )
         assert [file.name for file in stored_media_dir.iterdir()] == [path]
     assert _statistics(attempt) == kept
-
-
-def test_a_lowered_retention_time_is_used(
-    db: Session,
-    stored_media_dir: Path,
-    location: SessionLocation,
-    stored_photo: MakeAttempt,
-    freeze_clock: Callable[..., None],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(get_settings(), "photo_retention_days", 30)
-    freeze_clock(STARTED, PURGE)
-    attempt = stored_photo(location, created_at=STARTED - timedelta(days=30) - A_SECOND)
-
-    purge_old_photos(BATCH, db)
-
-    assert _photo_and_reads(attempt, db) == (None,) * 4
 
 
 # Each location finished at T: completed at T, failed with its last photo at T, skipped when its
@@ -317,7 +307,7 @@ def test_the_job_locks_only_attempts_and_skips_locked_ones(
     ],
     ids=["moved on", "moved on to Stage 2", "game completed"],
 )
-def test_a_repeated_key_after_its_response_was_cleared_is_a_new_upload(
+def test_a_repeated_key_after_its_response_was_cleared_is_refused(
     db: Session,
     send_photo: Callable[..., Response],
     saved_game: Callable[..., GameSession],
@@ -347,6 +337,32 @@ def test_a_repeated_key_after_its_response_was_cleared_is_a_new_upload(
     db.expire_all()
     rows = [location_at(game, position, db) for position in range(1, locations + 1)]
     assert [len(attempts_of(row, db)) for row in rows] == [1] + [0] * (locations - 1)
+
+
+def test_a_repeated_key_after_its_photo_was_purged_in_stage_2_is_refused(
+    db: Session,
+    send_photo: Callable[..., Response],
+    saved_game: Callable[..., GameSession],
+    ocr_reads: Callable[..., list[int]],
+    freeze_clock: Callable[..., None],
+    assert_error: Callable[[Response, int, ErrorCode], None],
+) -> None:
+    game = saved_game(locations=1)
+    reads = ocr_reads(("LIB 312", 0.95))  # not the sign, so the location stays in Stage 2
+    assert send_photo(game, key=KEY).status_code == HTTPStatus.OK
+    [attempt] = attempts_of(location_at(game, 1, db), db)
+    freeze_clock(attempt.created_at + RETENTION + A_SECOND, PURGE)
+    purge_old_photos(BATCH, db)
+    assert _photo_and_reads(attempt, db) == (None,) * 4
+    reads.clear()
+
+    again = send_photo(game, key=KEY)
+
+    # the key is still taken at this location: refused, not reserved again (a 500)
+    assert_error(again, HTTPStatus.CONFLICT, ErrorCode.STATE_CHANGED)
+    assert reads == []
+    db.expire_all()
+    assert len(attempts_of(location_at(game, 1, db), db)) == 1
 
 
 def test_the_command_clears_everything_due_one_batch_at_a_time(
