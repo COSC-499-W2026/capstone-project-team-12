@@ -9,7 +9,12 @@ from conftest import TwoClassStudent
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.accounts.profile import current_class_id, select_class, set_practice_language
+from app.accounts.profile import (
+    change_profile,
+    current_class_id,
+    select_class,
+    set_practice_language,
+)
 from app.engagement.interface import get_active_class_ids
 from app.errors import AppError, ErrorCode
 from app.models.accounts import User
@@ -224,3 +229,19 @@ def test_stale_class_shown_as_current_can_be_chosen_during_a_game(
         select_class(roster.student, None, db)  # Practice is a change
     assert error.value.code == ErrorCode.SESSION_ALREADY_OPEN
     assert error.value.details == [{"session_id": str(game.id)}]
+
+
+def test_change_profile_applies_both_changes_without_committing(
+    db: Session, two_class_student: TwoClassStudent, transaction_calls: list[str]
+) -> None:
+    roster = two_class_student
+
+    profile = change_profile(
+        roster.student, db, class_id=roster.french.id, preferred_language=Language.KO
+    )
+
+    assert profile.current_class_id == roster.french.id
+    assert roster.student.current_class_id == roster.french.id
+    assert roster.student.preferred_language == Language.KO
+    assert "commit" not in transaction_calls
+    assert "rollback" not in transaction_calls

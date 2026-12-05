@@ -11,13 +11,15 @@ from sqlalchemy.orm import Session
 
 from app.accounts.email_links import cancel_waiting_reset_mail
 from app.accounts.interface import (
+    UNSET,
+    ProfileClasses,
+    change_profile,
     get_current_user,
     get_profile_classes,
     require_player,
     revoke_all_refresh_tokens,
 )
 from app.accounts.password import hash_password, validate_password_security, verified_password_hash
-from app.accounts.profile import select_class, set_practice_language
 from app.accounts.tokens import create_refresh_token, set_refresh_cookie
 from app.api.pagination import Page, PageParams, page_params
 from app.api.v1.email_links import StatusResponse
@@ -109,8 +111,7 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(max_length=200)  # the rules are checked by the service (422)
 
 
-def _profile(user: User, db: Session) -> ProfileResponse:
-    profile = get_profile_classes(user, db)
+def _profile(user: User, profile: ProfileClasses) -> ProfileResponse:
     return ProfileResponse(
         id=user.id,
         username=user.username,
@@ -152,13 +153,12 @@ def update_profile(
     db: Annotated[Session, Depends(get_db)],
 ) -> ProfileResponse:
     """Apply the changes in one transaction."""
-    if "current_class_id" in request.model_fields_set:
-        select_class(user, request.current_class_id, db)
-    if request.preferred_language is not None:
-        set_practice_language(user, request.preferred_language, db)
-    response = _profile(user, db)
+    class_id = request.current_class_id if "current_class_id" in request.model_fields_set else UNSET
+    profile = change_profile(
+        user, db, class_id=class_id, preferred_language=request.preferred_language
+    )
     db.commit()
-    return response
+    return _profile(user, profile)
 
 
 @me_router.post(
@@ -226,7 +226,7 @@ def get_profile(
     user: Annotated[User, Depends(get_current_user)], db: Annotated[Session, Depends(get_db)]
 ) -> ProfileResponse:
     """Return the signed-in user's profile."""
-    return _profile(user, db)
+    return _profile(user, get_profile_classes(user, db))
 
 
 class RecentBadgeResponse(BaseModel):
