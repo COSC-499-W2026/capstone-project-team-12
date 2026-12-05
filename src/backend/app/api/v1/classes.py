@@ -20,6 +20,7 @@ from app.accounts.interface import (
     require_class_role,
     require_class_viewer,
     require_code_class_role,
+    require_player,
     require_staff,
 )
 from app.api.pagination import Page, PageParams, page_params
@@ -561,12 +562,13 @@ class ClassListItem(BaseModel):
     summary="List classrooms for a teacher or teaching assistant",
     description=(
         "Return classrooms owned or assisted by the authenticated user, "
-        "including archived classrooms. Other classrooms are not visible."
+        "including archived classrooms. Other classrooms are not visible. "
+        "Admins are never class staff, so for them it is 403 FORBIDDEN_ROLE."
     ),
-    responses=error_responses(HTTPStatus.UNAUTHORIZED),
+    responses=error_responses(HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN),
 )
 def list_teacher_classes(
-    user: Annotated[User, Depends(get_current_user)],
+    user: Annotated[User, Depends(require_player)],
     db: Annotated[Session, Depends(get_db)],
 ) -> list[ClassListItem]:
     """List classrooms without modifying them."""
