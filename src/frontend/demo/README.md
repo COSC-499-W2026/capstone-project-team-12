@@ -1,4 +1,4 @@
-# Client demo page
+# Presentation demo page
 
 A single web page for the November 2026 client demo and the final presentation, built only on the real backend API. It shows a student's game and the teacher screens with a placeholder style; the real frontend (React, Milestone 2) comes later. This branch (`demo/presentation`, from `demo/client-demo` on today's `main`) is not merged into `main`.
 
