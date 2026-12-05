@@ -1,11 +1,12 @@
-"""Tables owned by 5.0 Content (Eddy): locations, clues, audio_assets and feedback_audio.
+"""Tables owned by 5.0 Content (Eddy): locations, clues, audio_assets, feedback_audio and
+audio_reports.
 
 Everything here is for staff and the server: location names, room numbers, accepted answers and
 entrance points are the answers to the game and never reach a student. Audio files are stored
 under random keys (StorageService), so a file path never reveals a location either.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -24,7 +25,13 @@ from app.models.columns import (
     updated_at,
     uuid_pk,
 )
-from app.models.enums import AudioSourceType, FeedbackCode, VerificationType
+from app.models.enums import (
+    AudioReportReason,
+    AudioReportStatus,
+    AudioSourceType,
+    FeedbackCode,
+    VerificationType,
+)
 
 # A room number as printed on the sign: building code, a space, then the number, e.g. "SCI 333".
 # The client confirmed 3 letters + 3 digits everywhere except one building, which uses 4 digits.
@@ -189,3 +196,74 @@ class FeedbackAudio(Base):
     language: Mapped[str] = mapped_column(primary_key=True)
     file_path: Mapped[str] = mapped_column(unique=True)  # StorageService key, as for clues
     transcript: Mapped[str | None]  # null when the phrase came from a zip import
+
+
+_RESOLVED = f"status = '{AudioReportStatus.RESOLVED}'"
+
+
+class AudioReport(Base):
+    """A student's report of a problem with one clip: the clue recording of the game's current
+    location, or a feedback phrase (A29, DFD 5.6). Content managers list the open reports by clip
+    and resolve them (5.5). A report never changes the game it was sent from.
+
+    A clip is its recording (`audio_asset_id`), or its phrase (`feedback_code` and `language`).
+    A student reports a clip at most once per local day (America/Vancouver); resolving the
+    clip's reports doesn't lift that limit, because the status isn't part of the key.
+
+    The service that records a report copies `user_id` (the game's student), `language` (the
+    game's language) and `audio_asset_id` (the row's snapshot) from the game and its row; the
+    database doesn't compare them with `session_location_id`.
+
+    Proposed, not in the spec (team to confirm): a note is never blank (a blank note is stored as
+    null), and a report is `resolved` exactly when it has `resolved_at` and `resolved_by`.
+    """
+
+    __tablename__ = "audio_reports"
+    # No index for the content manager's list (status, language) or for resolving a clip yet:
+    # reports come a few a day, so the table stays small. Add one if the list gets slow.
+    __table_args__ = (
+        # NULLS NOT DISTINCT, so the null audio_asset_id of two reports of the same phrase (or the
+        # null feedback_code of two reports of the same recording) still collide. Named here
+        # because the convention's name would be longer than PostgreSQL's 63 characters, and
+        # the service matches it to answer 409 ALREADY_REPORTED.
+        UniqueConstraint(
+            "user_id",
+            "audio_asset_id",
+            "feedback_code",
+            "language",
+            "report_date",
+            name="uq_audio_reports_one_per_day",
+            postgresql_nulls_not_distinct=True,
+        ),
+        CheckConstraint("num_nonnulls(audio_asset_id, feedback_code) = 1", name="one_clip"),
+        in_check("feedback_code", FeedbackCode, name="feedback_code"),
+        language_check(),
+        in_check("reason", AudioReportReason, name="reason"),
+        # not blank: btrim() only trims spaces, so a note of tabs or newlines would pass it
+        CheckConstraint(r"char_length(note) <= 200 AND note ~ '\S'", name="note"),
+        in_check("status", AudioReportStatus, name="status"),
+        CheckConstraint(
+            f"({_RESOLVED}) = (resolved_at IS NOT NULL)"
+            f" AND ({_RESOLVED}) = (resolved_by IS NOT NULL)",
+            name="resolved_matches_status",
+        ),
+    )
+
+    id: Mapped[UUID] = uuid_pk()
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    # the game row the clip played in: its snapshot's recording for a clue report
+    session_location_id: Mapped[UUID] = mapped_column(ForeignKey("session_locations.id"))
+    # set for a clue recording, null for a feedback phrase
+    audio_asset_id: Mapped[UUID | None] = mapped_column(ForeignKey("audio_assets.id"))
+    # set for a feedback phrase, null for a clue recording
+    feedback_code: Mapped[str | None]
+    language: Mapped[str]  # the game's target language
+    reason: Mapped[str]
+    note: Mapped[str | None]  # the student's own words, at most 200 characters
+    report_date: Mapped[date]  # local calendar date (America/Vancouver)
+    status: Mapped[str] = mapped_column(
+        default=AudioReportStatus.OPEN, server_default=AudioReportStatus.OPEN.value
+    )
+    resolved_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    resolved_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = created_at()
