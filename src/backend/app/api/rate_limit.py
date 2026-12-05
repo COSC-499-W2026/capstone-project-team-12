@@ -9,7 +9,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from fastapi.security import OAuth2PasswordRequestForm
 
-from app.accounts.interface import get_current_user, user_id_from_token
+from app.accounts.interface import require_player, user_id_from_token
 from app.config import get_settings
 from app.models.accounts import User
 from app.services.limiter import count_request
@@ -29,8 +29,9 @@ def register_rate_limit(request: Request) -> None:
     count_request("register", get_settings().register_attempts_per_ip, _client_ip(request))
 
 
-def photo_rate_limit(user: Annotated[User, Depends(get_current_user)]) -> None:
-    """Per user, refused files included, so OCR can't be run in a loop."""
+def photo_rate_limit(user: Annotated[User, Depends(require_player)]) -> None:
+    """Per user, refused files included, so OCR can't be run in a loop. Admins are refused
+    before they count."""
     count_request("photo", get_settings().photo_uploads_per_user, f"user:{user.id}")
 
 
