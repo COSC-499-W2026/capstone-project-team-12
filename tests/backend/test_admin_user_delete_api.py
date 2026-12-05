@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from conftest import audit_entries
@@ -17,9 +17,8 @@ from fastapi.testclient import TestClient
 from httpx2 import Response
 from sqlalchemy import Engine, delete, func, select
 from sqlalchemy.orm import Session
-from verification_fixtures import DONE, MakeAttempt
+from verification_fixtures import MakeAttempt
 
-from app.accounts import anonymise as anonymise_module
 from app.accounts.interface import anonymise_user
 from app.accounts.tokens import create_refresh_token
 from app.engagement.interface import create_class
@@ -35,14 +34,11 @@ from app.models.enums import (
     InvitationStatus,
     Language,
     LocationStatus,
-    PhotoAttemptStatus,
-    PhotoResult,
     UserRole,
 )
 from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
 from app.services.email import EmailService
-from app.services.storage import get_storage_service
 
 # a completed location with the last position the student sent there
 PLAYED = {
@@ -60,25 +56,12 @@ def count(db: Session, model: type[EmailToken] | type[EmailOutbox], user: User) 
 
 @pytest.fixture
 def photo_of(
-    stored_media_dir: Path,
     make_game_session: Callable[..., GameSession],
     make_session_location: Callable[..., SessionLocation],
-    make_photo_attempt: MakeAttempt,
+    stored_photo: MakeAttempt,
 ) -> Callable[[User], PhotoAttempt]:
-    """A read sign photo in a new game of the student, its file in the test's media folder."""
-
-    def make(student: User) -> PhotoAttempt:
-        game = make_game_session(student)
-        location = make_session_location(game, 1, status=LocationStatus.VERIFYING)
-        return make_photo_attempt(
-            location,
-            **DONE,
-            photo_path=get_storage_service().save(b"a sign photo", ".jpg"),
-            ocr_raw_text="SCI 333",
-            response_json={"result": "no_match"},
-        )
-
-    return make
+    """A sign photo in a new game of the student, its file in the test's media folder."""
+    return lambda student: stored_photo(make_session_location(make_game_session(student), 1))
 
 
 def test_a_student_is_anonymised_and_keeps_their_results(
@@ -89,10 +72,9 @@ def test_a_student_is_anonymised_and_keeps_their_results(
     make_game_session: Callable[..., GameSession],
     make_session_location: Callable[..., SessionLocation],
     delete_user: Callable[..., Response],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Proposal Test Case 1 (deletion part): the email and username are replaced, the photos
-    # deleted and the pending TA invitation cancelled
+    # Proposal Test Case 1 (deletion part): the email and username are replaced and the pending
+    # TA invitation cancelled (the photos are in the next test)
     now = datetime.now(UTC)
     student = make_user(
         password_hash="hash",
@@ -123,10 +105,6 @@ def test_a_student_is_anonymised_and_keeps_their_results(
         )
         for user in (student, other)
     )
-    deleted_photos: list[UUID] = []
-    monkeypatch.setattr(
-        anonymise_module, "delete_user_photos", lambda user_id, _: deleted_photos.append(user_id)
-    )
 
     response = delete_user(admin, student.id, student.username)
 
@@ -154,7 +132,6 @@ def test_a_student_is_anonymised_and_keeps_their_results(
     assert (row.last_lat, row.last_lng, row.last_distance_m, row.last_ping_at) == (None,) * 4
     assert (row.status, row.points_awarded) == (LocationStatus.COMPLETED, 100)
     assert (other_row.last_lat, other_row.last_lng) == (PLAYED["last_lat"], PLAYED["last_lng"])
-    assert deleted_photos == [student.id]
     [entry] = audit_entries(db, admin)
     assert (entry.action, entry.target_user_id, entry.details) == (
         AuditAction.DELETE_USER,
@@ -163,7 +140,7 @@ def test_a_student_is_anonymised_and_keeps_their_results(
     )
 
 
-def test_deleting_a_student_deletes_their_photos_and_keeps_the_results(
+def test_deleting_a_student_deletes_their_photos(
     db: Session,
     admin: User,
     make_user: Callable[..., User],
@@ -171,21 +148,17 @@ def test_deleting_a_student_deletes_their_photos_and_keeps_the_results(
     stored_media_dir: Path,
     delete_user: Callable[..., Response],
 ) -> None:
-    # Proposal Test Case 1 (photo part), with the real photo deletion
-    student, other = make_user(), make_user()
-    photo, others = photo_of(student), photo_of(other)
-    others_photo = others.photo_path
+    # Proposal Test Case 1 (photo part): the route runs the real photo deletion; what it clears
+    # and keeps is tested in test_photo_purge.py
+    student = make_user()
+    photo = photo_of(student)
 
     response = delete_user(admin, student.id, student.username)
 
     assert response.status_code == HTTPStatus.NO_CONTENT, response.text
-    for attempt in (photo, others):
-        db.refresh(attempt)
-    assert (photo.photo_path, photo.ocr_raw_text, photo.response_json) == (None, None, None)
-    assert (photo.status, photo.result) == (PhotoAttemptStatus.DONE, PhotoResult.NO_MATCH)
-    # only the other student's photo is left
-    assert [path.name for path in stored_media_dir.iterdir()] == [others_photo]
-    assert (others.photo_path, others.ocr_raw_text) == (others_photo, "SCI 333")
+    db.refresh(photo)
+    assert photo.photo_path is None
+    assert list(stored_media_dir.iterdir()) == []
 
 
 def test_a_refused_deletion_keeps_the_photos(
@@ -205,7 +178,7 @@ def test_a_refused_deletion_keeps_the_photos(
 
     assert_error(response, HTTPStatus.UNPROCESSABLE_ENTITY, ErrorCode.USERNAME_MISMATCH)
     db.refresh(photo)
-    assert (photo.photo_path, photo.ocr_raw_text) == (kept, "SCI 333")
+    assert photo.photo_path == kept
     assert [path.name for path in stored_media_dir.iterdir()] == [kept]
 
 

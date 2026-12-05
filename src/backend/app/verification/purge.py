@@ -10,7 +10,8 @@ deleted directly through StorageService, not through signed media links.
 (anonymised, A21). The purge-media job (#94) will delete photos past their retention time with
 the same `_clear_photos`.
 
-Locks: only photo_attempts rows, as attempts.py asks of any other writer of photo_attempts.
+Locks: only photo_attempts rows, as attempts.py asks of any other writer of photo_attempts, and
+in id order, so two deletions (or a deletion and the purge job) never deadlock on them.
 
 A file is deleted before the transaction commits. If the transaction rolls back, the row keeps a
 path whose file is already gone: the media route answers 404 for it, as for any purged photo,
@@ -18,8 +19,9 @@ and deleting it again succeeds, since a missing file isn't an error. Deleting af
 could leave a photo on disk that no row points to if the process stopped in between.
 
 Proposed, not in the spec (team to confirm): an attempt still being read when the student's
-photos are deleted is released (`error`), so its OCR run's late result, OCR text included, is
-dropped (attempts.py, `record_result`) instead of being written to a deleted account.
+photos are deleted is released (`error`), so it is never counted and its OCR text never saved.
+The game refuses that run's result before writing it (403 ACCOUNT_DISABLED, since the account
+is no longer active), and `record_result` would drop it anyway, as it does a timed-out run's.
 """
 
 from collections.abc import Iterable
@@ -42,6 +44,7 @@ def delete_user_photos(student_id: UUID, db: Session) -> None:
     attempts = db.scalars(
         select(PhotoAttempt)
         .where(PhotoAttempt.session_location_id.in_(locations))
+        .order_by(PhotoAttempt.id)
         .with_for_update()
         .execution_options(populate_existing=True)
     ).all()

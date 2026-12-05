@@ -7,9 +7,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import pytest
 from sqlalchemy.orm import Session
-from verification_fixtures import DONE, ERROR, MakeAttempt, jpeg
+from verification_fixtures import DONE, ERROR, READ, MakeAttempt
 
 from app.models.accounts import User
 from app.models.enums import (
@@ -22,33 +21,11 @@ from app.models.enums import (
 )
 from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
-from app.services.storage import get_storage_service
 from app.verification.attempts import PendingAttempt, record_result
 from app.verification.matching import Candidate, Decision, SignReading
 from app.verification.purge import delete_user_photos
 
-# what was read from a photo: OCR output, its hash and the response a replay returns
-READ: dict[str, Any] = {
-    "ocr_raw_text": "SCI 333",
-    "extracted_candidate": "SCI333",
-    "ocr_confidence": 0.92,
-    "processing_ms": 3600,
-    "phash": -42,
-    "response_json": {"result": "match"},
-}
 MATCH = SignReading(Decision(PhotoResult.MATCH, Candidate("SCI333", 0.92)), "SCI 333", 3600)
-
-
-@pytest.fixture
-def stored_photo(stored_media_dir: Path, make_photo_attempt: MakeAttempt) -> MakeAttempt:
-    """A finished attempt with a real photo file in the test's media folder and what was read
-    from it; pass any column to override."""
-
-    def make(location: SessionLocation, **fields: Any) -> PhotoAttempt:
-        key = get_storage_service().save(jpeg(), ".jpg")
-        return make_photo_attempt(location, **(DONE | READ | {"photo_path": key} | fields))
-
-    return make
 
 
 def _photo_and_reads(attempt: PhotoAttempt, db: Session) -> tuple[Any, ...]:

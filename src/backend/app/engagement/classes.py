@@ -20,7 +20,7 @@ from app.models.engagement import (
     Class,
 )
 from app.models.enums import ClassStaffRole, Language
-from app.services.locks import lock_user
+from app.services.locks import lock_active_user
 
 SEMESTER_PATTERN = re.compile(r"[0-9]{4}(W1|W2|S1|S2)\Z")
 
@@ -120,9 +120,7 @@ def create_class(
             ],
         )
 
-    locked = lock_user(teacher.id, db)
-    if locked is None or not locked.is_active:
-        raise AppError(ErrorCode.ACCOUNT_DISABLED, "Your account has been disabled.")
+    lock_active_user(teacher.id, db)
 
     school_class = Class(
         name=normalized_name,
