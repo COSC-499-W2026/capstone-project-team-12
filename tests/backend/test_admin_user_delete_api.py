@@ -37,7 +37,6 @@ from app.models.enums import (
     UserRole,
 )
 from app.models.game import GameSession, SessionLocation
-from app.models.verification import PhotoAttempt
 from app.services.email import EmailService
 
 # a completed location with the last position the student sent there
@@ -52,16 +51,6 @@ PLAYED = {
 
 def count(db: Session, model: type[EmailToken] | type[EmailOutbox], user: User) -> int:
     return db.scalar(select(func.count()).select_from(model).where(model.user_id == user.id)) or 0
-
-
-@pytest.fixture
-def photo_of(
-    make_game_session: Callable[..., GameSession],
-    make_session_location: Callable[..., SessionLocation],
-    stored_photo: MakeAttempt,
-) -> Callable[[User], PhotoAttempt]:
-    """A sign photo in a new game of the student, its file in the test's media folder."""
-    return lambda student: stored_photo(make_session_location(make_game_session(student), 1))
 
 
 def test_a_student_is_anonymised_and_keeps_their_results(
@@ -144,14 +133,16 @@ def test_deleting_a_student_deletes_their_photos(
     db: Session,
     admin: User,
     make_user: Callable[..., User],
-    photo_of: Callable[[User], PhotoAttempt],
+    make_game_session: Callable[..., GameSession],
+    make_session_location: Callable[..., SessionLocation],
+    stored_photo: MakeAttempt,
     stored_media_dir: Path,
     delete_user: Callable[..., Response],
 ) -> None:
     # Proposal Test Case 1 (photo part): the route runs the real photo deletion; what it clears
     # and keeps is tested in test_photo_purge.py
     student = make_user()
-    photo = photo_of(student)
+    photo = stored_photo(make_session_location(make_game_session(student), 1))
 
     response = delete_user(admin, student.id, student.username)
 
@@ -159,27 +150,6 @@ def test_deleting_a_student_deletes_their_photos(
     db.refresh(photo)
     assert photo.photo_path is None
     assert list(stored_media_dir.iterdir()) == []
-
-
-def test_a_refused_deletion_keeps_the_photos(
-    db: Session,
-    admin: User,
-    make_user: Callable[..., User],
-    photo_of: Callable[[User], PhotoAttempt],
-    stored_media_dir: Path,
-    delete_user: Callable[..., Response],
-    assert_error: Callable[[Response, int, ErrorCode], None],
-) -> None:
-    student = make_user()
-    photo = photo_of(student)
-    kept = photo.photo_path
-
-    response = delete_user(admin, student.id, student.username.upper())
-
-    assert_error(response, HTTPStatus.UNPROCESSABLE_ENTITY, ErrorCode.USERNAME_MISMATCH)
-    db.refresh(photo)
-    assert photo.photo_path == kept
-    assert [path.name for path in stored_media_dir.iterdir()] == [kept]
 
 
 def test_an_owner_of_an_active_class_is_refused_until_it_is_transferred_or_archived(

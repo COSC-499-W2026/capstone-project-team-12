@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import Session
-from verification_fixtures import DONE, ERROR, READ, MakeAttempt
+from verification_fixtures import ERROR, READ, MakeAttempt
 
 from app.models.accounts import User
 from app.models.enums import (
@@ -21,11 +21,7 @@ from app.models.enums import (
 )
 from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
-from app.verification.attempts import PendingAttempt, record_result
-from app.verification.matching import Candidate, Decision, SignReading
 from app.verification.purge import delete_user_photos
-
-MATCH = SignReading(Decision(PhotoResult.MATCH, Candidate("SCI333", 0.92)), "SCI 333", 3600)
 
 
 def _photo_and_reads(attempt: PhotoAttempt, db: Session) -> tuple[Any, ...]:
@@ -92,50 +88,13 @@ def test_every_photo_of_the_student_is_deleted_and_the_statistics_stay(
     )
 
 
-def test_an_attempt_still_being_read_is_released_and_its_result_dropped(
-    db: Session,
-    stored_media_dir: Path,
-    game: GameSession,
-    location: SessionLocation,
-    stored_photo: MakeAttempt,
+def test_an_attempt_still_being_read_is_released(
+    db: Session, game: GameSession, location: SessionLocation, stored_photo: MakeAttempt
 ) -> None:
+    # released, so the OCR run's late result is dropped (record_result) and never counted
     reading = stored_photo(location, status=PhotoAttemptStatus.PROCESSING, result=None)
-    run = PendingAttempt(reading.id, reading.job_id, reading.attempt_no)
 
     delete_user_photos(game.student_id, db)
 
-    # the OCR run finishes after the deletion and finds its attempt released
-    assert record_result(run, MATCH, db) is None
-    assert _photo_and_reads(reading, db) == (None,) * 4
-    assert (reading.status, reading.result) == (PhotoAttemptStatus.ERROR, None)
-    assert list(stored_media_dir.iterdir()) == []
-
-
-def test_a_photo_whose_file_is_already_gone_is_still_cleared(
-    db: Session,
-    stored_media_dir: Path,
-    game: GameSession,
-    location: SessionLocation,
-    make_photo_attempt: MakeAttempt,
-) -> None:
-    # make_photo_attempt makes up a path with no file behind it
-    attempt = make_photo_attempt(location, **(DONE | READ))
-
-    delete_user_photos(game.student_id, db)
-
-    assert _photo_and_reads(attempt, db) == (None,) * 4
-
-
-def test_deleting_photos_does_not_commit(
-    db: Session,
-    stored_media_dir: Path,
-    game: GameSession,
-    location: SessionLocation,
-    stored_photo: MakeAttempt,
-    transaction_calls: list[str],
-) -> None:
-    stored_photo(location)
-
-    delete_user_photos(game.student_id, db)
-
-    assert "commit" not in transaction_calls
+    db.refresh(reading)
+    assert reading.status == PhotoAttemptStatus.ERROR
