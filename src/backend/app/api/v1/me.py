@@ -1,6 +1,6 @@
 """The signed-in user's own profile."""
 
-from datetime import date, datetime
+from datetime import datetime
 from http import HTTPStatus
 from typing import Annotated, Self
 from uuid import UUID
@@ -25,16 +25,13 @@ from app.api.pagination import Page, PageParams, page_params
 from app.api.v1.email_links import StatusResponse
 from app.db import get_db
 from app.engagement.interface import (
-    get_engagement_overview,
     get_personal_statistics,
-    list_unlocked_achievements,
     validate_code_and_enrol,
 )
 from app.errors import AppError, ErrorCode, error_responses
 from app.game.interface import leave_class_and_end_games, list_history
 from app.models.accounts import User
 from app.models.enums import (
-    DailyChallengeType,
     Difficulty,
     EmailKind,
     Language,
@@ -227,172 +224,6 @@ def get_profile(
 ) -> ProfileResponse:
     """Return the signed-in user's profile."""
     return _profile(user, get_profile_classes(user, db))
-
-
-class RecentBadgeResponse(BaseModel):
-    """A recently unlocked achievement."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    achievement_key: str
-    icon_key: str
-    language: Language | None = Field(description="Null for a global badge.")
-    unlocked_at: datetime
-
-
-class DailyChallengeResponse(BaseModel):
-    """One daily challenge and its current progress."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    id: UUID
-    challenge_date: date
-    slot: int = Field(ge=1, le=3)
-    challenge_type: DailyChallengeType
-    params: dict[str, object]
-    description_key: str
-    reward_points: int = Field(ge=0)
-    progress_current: int = Field(ge=0)
-    progress_required: int = Field(gt=0)
-    completed: bool
-    completed_at: datetime | None
-
-
-class DailyChallengesResponse(BaseModel):
-    """The three challenges assigned to the signed-in user for today."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    challenge_date: date
-    expires_at: datetime = Field(description="Next local midnight, expressed in UTC.")
-    challenges: list[DailyChallengeResponse] = Field(min_length=3, max_length=3)
-
-
-class EngagementStatsResponse(BaseModel):
-    """The signed-in user's cumulative statistics for one language."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    language: Language
-    total_points: int = Field(
-        ge=0,
-        description="Cumulative points earned in the selected language.",
-    )
-    level: int = Field(
-        ge=1,
-        le=5,
-        description="Current language level derived from cumulative points.",
-    )
-    points_to_next_level: int | None = Field(
-        ge=0,
-        description="Points needed for the next level; null at level five.",
-    )
-    recent_badges: list[RecentBadgeResponse] = Field(
-        description="Recent unlocks for this language, including global badges."
-    )
-    current_streak_days: int = Field(
-        ge=0,
-        description="Current global streak across languages, using the app's local calendar.",
-    )
-    best_streak_days: int = Field(
-        ge=0,
-        description="Longest global streak achieved across languages.",
-    )
-
-    streak_broken: bool = Field(description="True once when a previously active streak expires.")
-    daily_challenges: DailyChallengesResponse
-
-
-@me_router.get(
-    "/engagement",
-    response_model=EngagementStatsResponse,
-    operation_id="getMyEngagement",
-    summary="Get my engagement statistics",
-    description=(
-        "Return the authenticated user's cumulative points, level, "
-        "points needed for the next level, recently unlocked badges, and global streak "
-        "statistics for the requested target language. Points are tracked separately "
-        "for each language, while streaks and global badges are shared across languages. "
-        "Includes today’s challenges, their expiry, and a one-time streak expiration flag. "
-        "Students and staff can play and earn points. Streaks follow the app's local calendar."
-    ),
-    responses=error_responses(
-        HTTPStatus.UNAUTHORIZED,
-        HTTPStatus.FORBIDDEN,
-    ),
-)
-def get_my_engagement(
-    language: Language,
-    user: Annotated[User, Depends(require_player)],
-    db: Annotated[Session, Depends(get_db)],
-) -> EngagementStatsResponse:
-    """Read the signed-in user's engagement statistics."""
-    overview = get_engagement_overview(user.id, language, db)
-    response = EngagementStatsResponse.model_validate(overview)
-    db.commit()
-    return response
-
-
-class AchievementProgressResponse(BaseModel):
-    """Progress toward an achievement with a measurable threshold."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    current: int
-    required: int
-
-
-class AchievementResponse(BaseModel):
-    """An achievement and the user's current unlock state."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    achievement_key: str
-    category: str
-    icon_key: str
-    language: Language | None
-    unlocked: bool
-    unlocked_at: datetime | None
-    progress: AchievementProgressResponse | None
-
-
-class AchievementsResponse(BaseModel):
-    """Available and previously earned achievements for a language."""
-
-    achievements: list[AchievementResponse]
-
-
-@me_router.get(
-    "/achievements",
-    response_model=AchievementsResponse,
-    operation_id="getMyAchievements",
-    summary="Get my achievements",
-    description=(
-        "Return active achievements for the requested language, "
-        "including global achievements and previously earned inactive "
-        "achievements. Each item includes its unlock state and available "
-        "progress, including completed challenging locations for Challenge Master and distinct "
-        "playable locations completed in the requested language for Campus Master. "
-        "Perfect Session unlocks when all five locations in one session are completed, "
-        "excluding locations replaced by a shuffle. Unlocked achievements appear newest first, "
-        "followed by locked achievements."
-    ),
-    responses=error_responses(
-        HTTPStatus.UNAUTHORIZED,
-        HTTPStatus.FORBIDDEN,
-    ),
-)
-def get_my_achievements(
-    language: Language,
-    user: Annotated[User, Depends(require_player)],
-    db: Annotated[Session, Depends(get_db)],
-) -> AchievementsResponse:
-    """Read the signed-in user's achievements."""
-    achievements = list_unlocked_achievements(user.id, language, db)
-
-    return AchievementsResponse(
-        achievements=[AchievementResponse.model_validate(item) for item in achievements]
-    )
 
 
 class PersonalStatisticsResponse(BaseModel):
