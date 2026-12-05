@@ -155,7 +155,7 @@ def test_a_password_check_that_finds_no_account_is_refused(
     user: User,
 ) -> None:
     session = login(client, user, OLD).cookies["refresh_token"]
-    monkeypatch.setattr("app.api.v1.me.verified_password_hash", lambda *_: None)
+    monkeypatch.setattr("app.accounts.email_links.verified_password_hash", lambda *_: None)
 
     response = change(user)
 
