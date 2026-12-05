@@ -1,5 +1,5 @@
-"""Email verification, the forgot-password request, the password reset and the first password
-of a staff account an admin created.
+"""Email verification, the forgot-password request, the password reset, the first password
+of a staff account an admin created, and a signed-in user's change of password.
 
 A request that can't be served gets the same answer and does nothing: an unknown or inactive
 address, a resend for an address that is already verified or still has a verify mail waiting,
@@ -17,13 +17,18 @@ from uuid import UUID
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.accounts.password import hash_password, validate_password_security
-from app.accounts.tokens import revoke_refresh_tokens
+from app.accounts.password import (
+    hash_password,
+    validate_password_security,
+    verified_password_hash,
+)
+from app.accounts.tokens import create_refresh_token, revoke_refresh_tokens
 from app.errors import AppError, ErrorCode
 from app.models.accounts import User
 from app.models.email import EmailOutbox
 from app.models.enums import EmailKind, EmailStatus
 from app.services.email import INVALID_LINK, EmailService
+from app.services.locks import lock_user
 
 # spec, Rate limits: 3 per hour per address; until requests are counted, queued mails are
 MAILS_PER_HOUR = 3
@@ -59,6 +64,36 @@ def reset_password(token: str, new_password: str, db: Session) -> None:
     # An access token already issued still works until it expires (60 minutes).
     revoke_refresh_tokens(user.id, db)
     db.flush()
+
+
+def change_password(user: User, current_password: str, new_password: str, db: Session) -> str:
+    """Replace the signed-in user's password and return a new refresh token for this device.
+
+    A wrong current password is INVALID_CREDENTIALS (401); a new one that breaks the rules or is
+    the same as the current one is VALIDATION_ERROR (422). On success, unused reset and
+    set-password links stop working and every other refresh token is revoked.
+    """
+    verified = verified_password_hash(user.email, current_password, db)
+    if verified is None:
+        raise AppError(ErrorCode.INVALID_CREDENTIALS)
+    validate_password_security(new_password)
+    if new_password == current_password:
+        raise AppError(
+            ErrorCode.VALIDATION_ERROR,
+            "The new password must be different from your current password.",
+        )
+    password_hash = hash_password(new_password)  # slow (bcrypt), so before the lock
+    lock_user(user.id, db)  # reloads user; email_tokens are only touched with the user locked
+    if user.password_hash != verified:  # changed by another request while bcrypt ran unlocked
+        raise AppError(ErrorCode.INVALID_CREDENTIALS)
+    user.password_hash = password_hash
+    # a link sent before this change could otherwise overwrite the new password
+    cancel_waiting_reset_mail(user.id, db)
+    EmailService.invalidate_user_tokens(user.id, EmailKind.RESET_PASSWORD, db)
+    EmailService.invalidate_user_tokens(user.id, EmailKind.SET_PASSWORD, db)
+    revoke_refresh_tokens(user.id, db)
+    refresh_token, _ = create_refresh_token(user.id, db)
+    return refresh_token
 
 
 def set_password(token: str, new_password: str, db: Session) -> None:

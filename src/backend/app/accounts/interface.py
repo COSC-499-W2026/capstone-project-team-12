@@ -22,6 +22,7 @@ from app.accounts.class_staff import (
     transfer_class,
 )
 from app.accounts.email_links import (
+    change_password,
     request_password_reset,
     request_verification_email,
     reset_password,
@@ -39,7 +40,7 @@ from app.accounts.staff import (
     set_staff_active,
     update_user,
 )
-from app.accounts.tokens import revoke_refresh_tokens
+from app.accounts.tokens import revoke_refresh_tokens, set_refresh_cookie
 from app.config import get_settings
 from app.db import get_db
 from app.engagement.interface import require_active_enrolment
@@ -80,6 +81,8 @@ __all__ = [
     "request_password_reset",
     "reset_password",
     "set_password",
+    "change_password",
+    "set_refresh_cookie",
     "email_is_valid",
     "create_first_admin",
     "AdminExistsError",
