@@ -22,6 +22,7 @@ def problems_of(tmp_path: Path, files: dict[str, str]) -> list[str]:
 
 def test_real_backend_follows_the_rules() -> None:
     assert dep_graph.check(*dep_graph.collect(dep_graph.APP_DIR)) == []
+    assert dep_graph.transaction_problems(dep_graph.APP_DIR) == []
 
 
 @pytest.mark.parametrize(
@@ -97,6 +98,39 @@ def test_rule5_module_outside_any_group(tmp_path: Path) -> None:
     assert problems_of(tmp_path, {"helpers.py": ""}) == [
         "rule 5: app.helpers is not in a component, CORE or ENTRY"
     ]
+
+
+def test_rule6_cycle_between_modules_of_one_component(tmp_path: Path) -> None:
+    files = {"game/start.py": "import app.game.status", "game/status.py": "import app.game.start"}
+    assert problems_of(tmp_path, files) == [
+        "rule 6: module cycle app.game.start -> app.game.status -> app.game.start"
+    ]
+
+
+def test_rule7_component_module_imports_its_own_interface(tmp_path: Path) -> None:
+    files = {"game/interface.py": "", "game/service.py": "from app.game.interface import f"}
+    assert problems_of(tmp_path, files) == [
+        "rule 7: app.game.service imports its own interface; import the module instead"
+    ]
+
+
+@pytest.mark.parametrize("path", ["game/service.py", "services/storage.py"])
+def test_rule8_component_or_shared_code_commits(tmp_path: Path, path: str) -> None:
+    app_dir = make_app(tmp_path, {path: "def f(db):\n    db.commit()\n    db.rollback()\n"})
+    module = "app." + path.removesuffix(".py").replace("/", ".")
+    assert dep_graph.transaction_problems(app_dir) == [
+        f"rule 8: {module} calls db.commit() on line 2; the route commits",
+        f"rule 8: {module} calls db.rollback() on line 3; the route commits",
+    ]
+
+
+def test_rule8_allows_routes_savepoints_and_the_email_job(tmp_path: Path) -> None:
+    files = {
+        "api/games.py": "db.commit()\ndb.rollback()",
+        "game/service.py": "locks = db.begin_nested()\nlocks.commit()\nlocks.rollback()",
+        "services/email_sender.py": "db.commit()\ndb.rollback()",
+    }
+    assert dep_graph.transaction_problems(make_app(tmp_path, files)) == []
 
 
 def test_components_share_models_and_services(tmp_path: Path) -> None:
