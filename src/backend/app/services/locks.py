@@ -5,7 +5,21 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.errors import AppError, ErrorCode
 from app.models.accounts import User
+
+
+def lock_active_user(user_id: UUID, db: Session) -> User:
+    """`lock_user` for a request made as that user: 403 ACCOUNT_DISABLED if the account was
+    deactivated or deleted after the request's sign-in check, which reads it without a lock.
+
+    Deactivating and deleting an account lock the user first too, so they either committed
+    before this lock (and this refuses) or wait until the request's transaction ends.
+    """
+    user = lock_user(user_id, db)
+    if user is None or not user.is_active:
+        raise AppError(ErrorCode.ACCOUNT_DISABLED, "Your account has been disabled.")
+    return user
 
 
 def lock_user(user_id: UUID, db: Session) -> User | None:

@@ -11,9 +11,13 @@ The spec's two transactions, with OCR between them and no lock held while it run
 `finish_photo` (the result counted and its response stored). If anything fails after the
 reservation, the route rolls back and calls `release_photo` in a new transaction.
 
-Lock order, as everywhere: the user, then the game, then the location (then its attempt). Every
-step locks the user first, because scoring needs that lock: taking it only when finishing would
-put it after the game, the reverse of start and reset.
+Lock order, as everywhere: the user, then the game, then the location (then its attempt).
+`begin_photo` and `finish_photo` lock the user first, because scoring needs that lock: taking it
+only when finishing would put it after the game, the reverse of start and reset. They lock it
+with `lock_active_user`, because the sign-in check reads the account without a lock: an account
+deleted meanwhile (A21) has had its photos deleted, so none may be saved, counted or replayed
+after. A photo already in the OCR queue is still read, since `read_photo_sign` holds no lock and
+checks nothing; only its result is refused.
 """
 
 from collections.abc import Callable
@@ -39,7 +43,7 @@ from app.game.summary import GameSummary, summary_of
 from app.models.enums import FeedbackCode, Language, LocationStatus, PhotoResult, SessionState
 from app.models.game import GameSession, SessionLocation
 from app.services.audio import get_audio_service
-from app.services.locks import lock_user
+from app.services.locks import lock_active_user
 from app.verification.interface import (
     Decision,
     OcrPlace,
@@ -145,11 +149,12 @@ def begin_photo(
     started = monotonic()
     read = _read(photo)
     if key is not None:
-        lock_user(student_id, db)
+        lock_active_user(student_id, db)
         lock_game(student_id, game_id, db)
         replayed = find_replay(game_id, key, _checked(read)[1], db)
         if replayed is not None:
-            # stored with the result; only the purge job (not built yet) would clear it
+            # stored with the result; deleting the account clears it, but a deleted account is
+            # refused above, and the purge job (not built yet) will clear it too
             if replayed.response_json is None:  # pragma: no cover
                 raise RuntimeError("A finished photo attempt has no stored response")
             return PhotoReplay(replayed.response_json)
@@ -224,7 +229,9 @@ def finish_photo(
     OCR_BUSY (with Retry-After) if the run is past the timeout. The first and last are proposed
     (A10 plan Q2): the spec only says the result is dropped. Nothing is counted then, and the
     caller rolls back (except SESSION_NOT_ACTIVE) and calls `release_photo` in a new
-    transaction, which also redoes a release `record_result` made here. Flushed; doesn't commit.
+    transaction, which also redoes a release `record_result` made here. 403 ACCOUNT_DISABLED if
+    the account was deactivated or deleted while the photo was read (deleting it already released
+    the attempt). Flushed; doesn't commit.
     """
     game, row = _lock_photographed_location(student_id, game_id, upload.location_id, db)
     if row is None:
@@ -254,7 +261,7 @@ def lock_photo_location(student_id: UUID, game_id: UUID, db: Session) -> Session
     attempt fails the location). An upload is a game action: sets last_activity_at. Flushed;
     doesn't commit.
     """
-    lock_user(student_id, db)
+    lock_active_user(student_id, db)
     game = lock_open_game(student_id, game_id, db)
     if game.state == SessionState.PAUSED:
         raise session_not_active(game, "Resume the game before sending a photo")
@@ -275,7 +282,7 @@ def _lock_photographed_location(
     longer in Stage 2 (a shuffle replaced it, A9, or a result already finished it). Locks the
     user first (see the module docstring). The same lookup errors as `lock_open_game`, so a game
     that ended meanwhile is 409 SESSION_NOT_ACTIVE."""
-    lock_user(student_id, db)
+    lock_active_user(student_id, db)
     game = lock_open_game(student_id, game_id, db)
     row = db.scalar(
         select(SessionLocation)

@@ -31,6 +31,7 @@ from app.models.enums import (
 )
 from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
+from app.services.storage import get_storage_service
 from app.verification import verify
 from app.verification.matching import TextBox
 from app.verification.ocr_queue import OcrQueue
@@ -39,6 +40,16 @@ MakeAttempt = Callable[..., PhotoAttempt]
 # fields for make_photo_attempt: a finished run, and a failed one
 DONE: dict[str, Any] = {"status": PhotoAttemptStatus.DONE, "result": PhotoResult.NO_MATCH}
 ERROR: dict[str, Any] = {"status": PhotoAttemptStatus.ERROR}
+# what was read from a photo (stored_photo's defaults): OCR output, its hash and the response a
+# replay returns
+READ: dict[str, Any] = {
+    "ocr_raw_text": "SCI 333",
+    "extracted_candidate": "SCI333",
+    "ocr_confidence": 0.92,
+    "processing_ms": 3600,
+    "phash": -42,
+    "response_json": {"result": "match"},
+}
 # an upload: its Idempotency-Key and the SHA-256 of its file
 KEY = "upload-1"
 SHA = sha256(b"the uploaded file").hexdigest()
@@ -242,5 +253,17 @@ def make_photo_attempt(db: Session) -> Callable[..., PhotoAttempt]:
         db.add(attempt)
         db.flush()
         return attempt
+
+    return make
+
+
+@pytest.fixture
+def stored_photo(stored_media_dir: Path, make_photo_attempt: MakeAttempt) -> MakeAttempt:
+    """A finished attempt with a real photo file in the test's media folder and what was read
+    from it (READ); pass any column to override."""
+
+    def make(location: SessionLocation, **fields: Any) -> PhotoAttempt:
+        key = get_storage_service().save(jpeg(), ".jpg")
+        return make_photo_attempt(location, **(DONE | READ | {"photo_path": key} | fields))
 
     return make
