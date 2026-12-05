@@ -130,7 +130,9 @@ def begin_photo(
 
     With a key, the game is locked in any state and the key is looked up before any state check
     (spec Stage 2), so an upload is replayed even after its location or game finished. A replay
-    changes nothing.
+    changes nothing. Proposed, not in the spec: once purge-media has cleared the stored response,
+    24 h after the location finished, the upload is a new one, so the finished location refuses
+    it.
 
     A new upload is a game action: checked as in `lock_photo_location`, then the photo is
     re-encoded, takes a place in the OCR queue, and is saved with its attempt reserved
@@ -152,11 +154,9 @@ def begin_photo(
         lock_active_user(student_id, db)
         lock_game(student_id, game_id, db)
         replayed = find_replay(game_id, key, _checked(read)[1], db)
-        if replayed is not None:
-            # stored with the result; deleting the account clears it, but a deleted account is
-            # refused above, and the purge job (not built yet) will clear it too
-            if replayed.response_json is None:  # pragma: no cover
-                raise RuntimeError("A finished photo attempt has no stored response")
+        # purge-media clears the response 24 h after its location finished, and deleting the
+        # account clears it too (refused above): with none left, the upload is a new one
+        if replayed is not None and replayed.response_json is not None:
             return PhotoReplay(replayed.response_json)
     location = lock_photo_location(student_id, game_id, db)
     data, sha = _checked(read)

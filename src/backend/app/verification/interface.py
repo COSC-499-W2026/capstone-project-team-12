@@ -12,7 +12,8 @@ slot of the process's OCR queue (`get_ocr_queue`, whose `OcrPlace` waits for the
 is its 503).
 
 `delete_user_photos` (`purge`): deleting (anonymising) an account deletes the student's photos
-and what was read from them, for `accounts.anonymise`.
+and what was read from them, for `accounts.anonymise`. `purge_old_photos` and
+`clear_old_responses` (`purge`) are the purge-media job's batches, for `cli`.
 """
 
 from app.verification.attempts import (
@@ -26,7 +27,7 @@ from app.verification.attempts import (
 from app.verification.images import PreparedPhoto, prepare_photo, read_photo
 from app.verification.matching import Decision, SignReading
 from app.verification.ocr_queue import OcrPlace, get_ocr_queue, ocr_busy
-from app.verification.purge import delete_user_photos
+from app.verification.purge import clear_old_responses, delete_user_photos, purge_old_photos
 from app.verification.verify import read_sign
 
 __all__ = [
@@ -35,12 +36,14 @@ __all__ = [
     "PendingAttempt",
     "PreparedPhoto",
     "SignReading",
+    "clear_old_responses",
     "delete_user_photos",
     "discard",
     "find_replay",
     "get_ocr_queue",
     "ocr_busy",
     "prepare_photo",
+    "purge_old_photos",
     "read_photo",
     "read_sign",
     "record_result",
