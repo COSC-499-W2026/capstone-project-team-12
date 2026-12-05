@@ -81,6 +81,8 @@ class Settings(BaseSettings):
     # a photo still being read after this long (e.g. after a restart) is an error the next time
     # its attempt is read, so the attempt is released and the upload can be retried
     photo_processing_timeout_seconds: PositiveInt = 120
+    # purge-media deletes sign photos, and what was read from them, older than this
+    photo_retention_days: PositiveInt = 90
     session_idle_expiry_hours: PositiveInt = 24
     # full batches one expire-sessions run commits before leaving the rest to the next run
     expire_sessions_max_batches: PositiveInt = 20

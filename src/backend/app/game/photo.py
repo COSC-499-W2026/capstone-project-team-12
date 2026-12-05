@@ -37,7 +37,7 @@ from app.engagement.interface import EngagementResult
 from app.errors import AppError, ErrorCode
 from app.game.control import lock_game, lock_open_game, session_not_active
 from app.game.current_location import CurrentLocation, attempts_left, describe
-from app.game.progress import current_row, game_changed, move_on, wrong_stage
+from app.game.progress import current_row, game_changed, game_details, move_on, wrong_stage
 from app.game.scoring import score_finalized_location
 from app.game.summary import GameSummary, summary_of
 from app.models.enums import FeedbackCode, Language, LocationStatus, PhotoResult, SessionState
@@ -130,7 +130,9 @@ def begin_photo(
 
     With a key, the game is locked in any state and the key is looked up before any state check
     (spec Stage 2), so an upload is replayed even after its location or game finished. A replay
-    changes nothing.
+    changes nothing. Proposed, not in the spec: once purge-media has cleared the stored response
+    (24 h after the location finished, or with the photo), the upload is refused: by the state
+    checks, or else with 409 STATE_CHANGED, since its photo was already counted.
 
     A new upload is a game action: checked as in `lock_photo_location`, then the photo is
     re-encoded, takes a place in the OCR queue, and is saved with its attempt reserved
@@ -148,17 +150,22 @@ def begin_photo(
     """
     started = monotonic()
     read = _read(photo)
+    replayed = None
     if key is not None:
         lock_active_user(student_id, db)
-        lock_game(student_id, game_id, db)
+        game = lock_game(student_id, game_id, db)
         replayed = find_replay(game_id, key, _checked(read)[1], db)
-        if replayed is not None:
-            # stored with the result; deleting the account clears it, but a deleted account is
-            # refused above, and the purge job (not built yet) will clear it too
-            if replayed.response_json is None:  # pragma: no cover
-                raise RuntimeError("A finished photo attempt has no stored response")
+        # purge-media clears the response 24 h after its location finished, and deleting the
+        # account clears it too (refused above): with none left, there is nothing to replay
+        if replayed is not None and replayed.response_json is not None:
             return PhotoReplay(replayed.response_json)
     location = lock_photo_location(student_id, game_id, db)
+    # a purged replay that passes the state checks was already counted: never count it again,
+    # at the location the game moved on to or at its own (where its key is still taken)
+    if replayed is not None:
+        raise AppError(
+            ErrorCode.STATE_CHANGED, "This photo was already counted", details=[game_details(game)]
+        )
     data, sha = _checked(read)
     prepared = prepare_photo(data)
     with ExitStack() as held:
