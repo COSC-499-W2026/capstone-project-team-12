@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from http import HTTPStatus
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -47,6 +48,25 @@ def test_the_invitee_lists_and_answers_invitations(
         (HTTPStatus.OK, {"class_id": str(first.id), "status": "accepted"}),
         (HTTPStatus.OK, {"class_id": str(second.id), "status": "declined"}),
     ]
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("GET", ""), ("POST", f"/{uuid4()}/accept"), ("POST", f"/{uuid4()}/decline")],
+)
+def test_an_admin_cannot_list_or_answer_invitations(
+    client: TestClient,
+    auth_headers: Callable[[User], dict[str, str]],
+    make_user: Callable[..., User],
+    assert_error: Callable[[Response, int, ErrorCode], None],
+    method: str,
+    path: str,
+) -> None:
+    admin = make_user(role=UserRole.ADMIN)
+
+    response = client.request(method, f"{INVITATIONS}{path}", headers=auth_headers(admin))
+
+    assert_error(response, HTTPStatus.FORBIDDEN, ErrorCode.FORBIDDEN_ROLE)
 
 
 def test_an_assistant_who_accepted_can_export_participation_until_removed(
