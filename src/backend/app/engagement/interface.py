@@ -40,6 +40,7 @@ from app.engagement.badges import (
 )
 from app.engagement.challenge_progress import record_challenge_progress
 from app.engagement.class_statistics import (
+    EnrollmentStatus,
     LocationAnalytics,
     StudentAnalytics,
     get_class_clue_plays,
@@ -161,6 +162,7 @@ __all__ = [
     "get_class_location_analytics",
     "get_class_participation",
     "get_personal_statistics",
+    "EnrollmentStatus",
     "StudentAnalytics",
     "get_class_student_analytics",
 ]

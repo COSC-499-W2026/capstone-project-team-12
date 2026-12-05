@@ -10,7 +10,13 @@ from sqlalchemy.orm import Session
 from app.engagement.interface import get_class_student_analytics
 from app.models.accounts import User
 from app.models.engagement import Class, ClassEnrollment, PointsLedger, UserStats
-from app.models.enums import ClassStaffRole, LocationStatus, SessionState, UserRole
+from app.models.enums import (
+    ClassStaffRole,
+    EnrollmentEndReason,
+    LocationStatus,
+    SessionState,
+    UserRole,
+)
 
 
 def test_student_statistics_exclude_practice_and_other_classes(
@@ -217,6 +223,33 @@ def test_student_statistics_endpoint(
     assert data[0]["flags"] == []
     assert data[0]["success_rate"] == 0.0
     assert data[0]["last_activity_at"] is None
+
+
+def test_student_statistics_show_enrollment_reasons(
+    client: TestClient,
+    auth_headers: Callable[[User], dict[str, str]],
+    make_user: Callable[..., User],
+    make_class: Callable[..., Class],
+    make_class_staff: Callable[..., object],
+    make_enrollment: Callable[..., ClassEnrollment],
+    end_enrolment: Callable[..., None],
+) -> None:
+    teacher = make_user(role=UserRole.STAFF)
+    school_class = make_class()
+    make_class_staff(school_class, teacher)
+    students = {status: make_user() for status in ("active", "left", "removed", "archived")}
+    make_enrollment(students["active"], school_class)
+    for reason in EnrollmentEndReason:
+        end_enrolment(make_enrollment(students[reason], school_class), reason)
+
+    response = client.get(
+        f"/api/v1/teacher/classes/{school_class.id}/students", headers=auth_headers(teacher)
+    )
+
+    assert response.status_code == 200, response.text
+    assert {row["student_id"]: row["enrollment_status"] for row in response.json()} == {
+        str(student.id): status for status, student in students.items()
+    }
 
 
 def test_unauthorized_teacher_cannot_view_students(

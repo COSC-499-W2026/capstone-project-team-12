@@ -26,6 +26,7 @@ from app.api.pagination import Page, PageParams, page_params
 from app.api.v1.email_links import EmailRequest
 from app.db import get_db
 from app.engagement.interface import (
+    EnrollmentStatus,
     create_class_with_code,
     deactivate_access_code,
     generate_access_code,
@@ -377,6 +378,9 @@ class StudentAnalyticsResponse(BaseModel):
     student_id: UUID
     username: str
     is_active_enrollment: bool
+    enrollment_status: EnrollmentStatus = Field(
+        description="Only students with status removed can be restored."
+    )
     joined_at: datetime
     left_at: datetime | None
     sessions: int
