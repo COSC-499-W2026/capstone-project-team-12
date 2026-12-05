@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import text
@@ -28,7 +28,18 @@ PHRASE: dict[str, Any] = {"audio_asset_id": None, "feedback_code": FeedbackCode.
 # a fixed report date, so a test that runs across local midnight files every report on one day
 DAY = date(2026, 12, 4)
 RESOLVED_AT = datetime(2026, 12, 4, 20, 0, tzinfo=UTC)
-ONE_PER_DAY = "uq_audio_reports_one_per_day"
+# quoted, as the error names it
+ONE_PER_DAY = '"uq_audio_reports_one_per_day"'
+each_clip = pytest.mark.parametrize("clip", [{}, PHRASE], ids=["recording", "phrase"])
+
+
+def resolved_by(user_id: UUID) -> dict[str, Any]:
+    """Fields for make_audio_report: a report the user resolved."""
+    return {
+        "status": AudioReportStatus.RESOLVED,
+        "resolved_by": user_id,
+        "resolved_at": RESOLVED_AT,
+    }
 
 
 @pytest.fixture
@@ -37,12 +48,29 @@ def manager(make_user: Callable[..., User]) -> User:
 
 
 @pytest.fixture
-def location(
+def session_location(
     make_game_session: Callable[..., GameSession],
     make_session_location: Callable[..., SessionLocation],
 ) -> SessionLocation:
-    """The first location of a ja game, so two reports can name the same row."""
+    """The first location of an active ja game, so two reports can name the same row."""
     return make_session_location(make_game_session(), 1)
+
+
+@pytest.fixture
+def finished_game(
+    db: Session,
+    make_game_session: Callable[..., GameSession],
+    session_location: SessionLocation,
+) -> Callable[..., GameSession]:
+    """make(**fields): another game of session_location's student, completed, because a student
+    has one open game at a time."""
+    student = db.get_one(User, db.get_one(GameSession, session_location.session_id).student_id)
+
+    def make(**fields: Any) -> GameSession:
+        completed = {"state": SessionState.COMPLETED, "completed_at": RESOLVED_AT}
+        return make_game_session(student, **(completed | fields))
+
+    return make
 
 
 def test_reports_of_a_recording_and_of_a_phrase_are_saved(
@@ -50,51 +78,39 @@ def test_reports_of_a_recording_and_of_a_phrase_are_saved(
 ) -> None:
     clue = make_audio_report(note="n" * 200, report_date=DAY)
     phrase = make_audio_report(
-        **PHRASE,
-        reason=AudioReportReason.OTHER,
-        status=AudioReportStatus.RESOLVED,
-        resolved_by=manager.id,
-        resolved_at=RESOLVED_AT,
+        **PHRASE, reason=AudioReportReason.OTHER, report_date=DAY, **resolved_by(manager.id)
     )
     db.expire_all()
-    assert (clue.feedback_code, clue.status, clue.resolved_at) == (None, "open", None)
-    assert clue.audio_asset_id is not None and clue.report_date == DAY
-    assert (phrase.audio_asset_id, phrase.feedback_code) == (None, "VERIFY_NO_MATCH")
-    assert (phrase.status, phrase.resolved_by) == ("resolved", manager.id)
+    assert clue.audio_asset_id is not None and clue.feedback_code is None
+    assert (clue.note, clue.report_date, clue.status) == ("n" * 200, DAY, AudioReportStatus.OPEN)
+    assert clue.resolved_by is None and clue.resolved_at is None
+    assert phrase.audio_asset_id is None and phrase.note is None
+    assert phrase.feedback_code == FeedbackCode.VERIFY_NO_MATCH
+    assert (phrase.status, phrase.resolved_at) == (AudioReportStatus.RESOLVED, RESOLVED_AT)
+    assert phrase.resolved_by == manager.id
 
 
-def test_raw_sql_inserts_are_open(db: Session, make_audio_report: MakeReport) -> None:
-    clue = make_audio_report()
+def test_raw_sql_inserts_are_open(db: Session, session_location: SessionLocation) -> None:
+    student_id = db.get_one(GameSession, session_location.session_id).student_id
     report = db.execute(
         text(
             "INSERT INTO audio_reports (user_id, session_location_id, feedback_code, language,"
             " reason, report_date) VALUES (:user_id, :location_id, 'NAV_START', 'ja', 'other',"
             " :day) RETURNING id, status, created_at"
         ),
-        {"user_id": clue.user_id, "location_id": clue.session_location_id, "day": DAY},
+        {"user_id": student_id, "location_id": session_location.id, "day": DAY},
     ).one()
     assert report.id is not None and report.created_at is not None
     assert report.status == AudioReportStatus.OPEN
-
-
-@pytest.mark.parametrize(
-    "fields",
-    [
-        {"feedback_code": FeedbackCode.NAV_START},  # and the clue's recording
-        {"audio_asset_id": None},  # neither
-    ],
-)
-def test_a_report_names_exactly_one_clip(
-    make_audio_report: MakeReport, fields: dict[str, Any]
-) -> None:
-    with pytest.raises(IntegrityError, match='"ck_audio_reports_one_clip"'):
-        make_audio_report(**fields)
 
 
 # the quoted name, so "status" doesn't also match "resolved_matches_status"
 @pytest.mark.parametrize(
     ("fields", "constraint"),
     [
+        # a report names exactly one clip: both the recording and a phrase, then neither
+        ({"feedback_code": FeedbackCode.NAV_START}, "one_clip"),
+        ({"audio_asset_id": None}, "one_clip"),
         ({"reason": "too_loud"}, "reason"),
         ({"status": "closed"}, "status"),
         ({"language": "en"}, "language"),
@@ -138,76 +154,101 @@ def test_only_a_resolved_report_says_who_resolved_it_and_when(
         make_audio_report(**fields)
 
 
-@pytest.mark.parametrize("clip", [{}, PHRASE], ids=["recording", "phrase"])
+@each_clip
+@pytest.mark.parametrize("first_resolved", [False, True], ids=["first_open", "first_resolved"])
 def test_a_student_reports_a_clip_once_a_day(
-    make_audio_report: MakeReport, location: SessionLocation, clip: dict[str, Any]
+    make_audio_report: MakeReport,
+    manager: User,
+    session_location: SessionLocation,
+    clip: dict[str, Any],
+    first_resolved: bool,
 ) -> None:
-    """Even for another reason. The recording case has a null feedback_code and the phrase case
-    a null audio_asset_id, so both prove NULLS NOT DISTINCT."""
-    make_audio_report(location, **clip, report_date=DAY)
+    """Even for another reason, and even after the first report was resolved, because the
+    status isn't part of the key. The recording case has a null feedback_code and the phrase
+    case a null audio_asset_id, so both prove NULLS NOT DISTINCT."""
+    first = resolved_by(manager.id) if first_resolved else {}
+    make_audio_report(session_location, **clip, **first, report_date=DAY)
     with pytest.raises(IntegrityError, match=ONE_PER_DAY):
-        make_audio_report(location, **clip, report_date=DAY, reason=AudioReportReason.WRONG_CONTENT)
+        make_audio_report(
+            session_location, **clip, report_date=DAY, reason=AudioReportReason.WRONG_CONTENT
+        )
 
 
-@pytest.mark.parametrize("clip", [{}, PHRASE], ids=["recording", "phrase"])
-def test_the_same_clip_can_be_reported_again_the_next_day(
-    make_audio_report: MakeReport, location: SessionLocation, clip: dict[str, Any]
-) -> None:
-    make_audio_report(location, **clip, report_date=DAY)
-    make_audio_report(location, **clip, report_date=DAY + timedelta(days=1))
-
-
-@pytest.mark.parametrize("clip", [{}, PHRASE], ids=["recording", "phrase"])
-def test_another_student_can_report_the_same_clip_the_same_day(
+@each_clip
+@pytest.mark.parametrize("same_student", [True, False], ids=["same_student", "another_student"])
+def test_the_daily_limit_covers_every_game_of_the_student_but_no_one_else(
     make_audio_report: MakeReport,
     make_game_session: Callable[..., GameSession],
     make_session_location: Callable[..., SessionLocation],
-    location: SessionLocation,
+    finished_game: Callable[..., GameSession],
+    session_location: SessionLocation,
     clip: dict[str, Any],
+    same_student: bool,
 ) -> None:
-    """Another student's game drew the same location, so its row has the same recording."""
-    other = make_session_location(make_game_session(), 1, location_id=location.location_id)
-    assert other.audio_asset_id == location.audio_asset_id
-    make_audio_report(location, **clip, report_date=DAY)
-    make_audio_report(other, **clip, report_date=DAY)
+    """Another game drew the same location, so its row has the same recording. The key has no
+    session_location_id, so only who reported matters, not which game."""
+    game = finished_game() if same_student else make_game_session()
+    other = make_session_location(game, 1, location_id=session_location.location_id)
+    assert other.audio_asset_id == session_location.audio_asset_id
+    make_audio_report(session_location, **clip, report_date=DAY)
+    if same_student:
+        with pytest.raises(IntegrityError, match=ONE_PER_DAY):
+            make_audio_report(other, **clip, report_date=DAY)
+    else:
+        make_audio_report(other, **clip, report_date=DAY)
+
+
+@each_clip
+def test_the_same_clip_can_be_reported_again_the_next_day(
+    make_audio_report: MakeReport, session_location: SessionLocation, clip: dict[str, Any]
+) -> None:
+    make_audio_report(session_location, **clip, report_date=DAY)
+    make_audio_report(session_location, **clip, report_date=DAY + timedelta(days=1))
+
+
+def test_a_student_can_report_other_recordings_and_phrases_the_same_day(
+    db: Session,
+    make_audio_report: MakeReport,
+    make_session_location: Callable[..., SessionLocation],
+    session_location: SessionLocation,
+) -> None:
+    """The recording of the game's next location, and another phrase in the same language."""
+    second = make_session_location(db.get_one(GameSession, session_location.session_id), 2)
+    assert second.audio_asset_id != session_location.audio_asset_id
+    make_audio_report(session_location, report_date=DAY)
+    make_audio_report(second, report_date=DAY)
+    make_audio_report(session_location, **PHRASE, report_date=DAY)
+    other_phrase = PHRASE | {"feedback_code": FeedbackCode.NAV_GPS_WEAK}
+    make_audio_report(session_location, **other_phrase, report_date=DAY)
 
 
 def test_a_student_can_report_the_same_phrase_in_another_language(
-    db: Session,
     make_audio_report: MakeReport,
-    make_game_session: Callable[..., GameSession],
     make_session_location: Callable[..., SessionLocation],
-    location: SessionLocation,
+    finished_game: Callable[..., GameSession],
+    session_location: SessionLocation,
 ) -> None:
     """A phrase is a clip per language. (A recording belongs to one clue, so to one language.)"""
-    student = db.get_one(User, db.get_one(GameSession, location.session_id).student_id)
-    french_game = make_game_session(
-        student,
-        target_language=Language.FR,
-        state=SessionState.COMPLETED,  # a student has one open game at a time
-        completed_at=RESOLVED_AT,
-    )
-    make_audio_report(location, **PHRASE, report_date=DAY)
-    make_audio_report(make_session_location(french_game, 1), **PHRASE, report_date=DAY)
+    french = make_session_location(finished_game(target_language=Language.FR), 1)
+    make_audio_report(session_location, **PHRASE, report_date=DAY)
+    make_audio_report(french, **PHRASE, report_date=DAY)
 
 
 @pytest.mark.parametrize(
-    ("column", "constraint"),
+    ("fields", "constraint"),
     [
-        ("user_id", "fk_audio_reports_user_id_users"),
-        ("session_location_id", "fk_audio_reports_session_location_id_session_locations"),
-        ("audio_asset_id", "fk_audio_reports_audio_asset_id_audio_assets"),
+        ({"user_id": uuid4()}, "fk_audio_reports_user_id_users"),
+        (
+            {"session_location_id": uuid4()},
+            "fk_audio_reports_session_location_id_session_locations",
+        ),
+        ({"audio_asset_id": uuid4()}, "fk_audio_reports_audio_asset_id_audio_assets"),
+        (resolved_by(uuid4()), "fk_audio_reports_resolved_by_users"),
     ],
+    ids=["user_id", "session_location_id", "audio_asset_id", "resolved_by"],
 )
 def test_a_report_points_at_real_rows(
-    make_audio_report: MakeReport, column: str, constraint: str
+    make_audio_report: MakeReport, fields: dict[str, Any], constraint: str
 ) -> None:
     with pytest.raises(IntegrityError, match=f'"{constraint}"'):
-        make_audio_report(**{column: uuid4()})
-
-
-def test_a_report_is_resolved_by_a_real_user(make_audio_report: MakeReport) -> None:
-    with pytest.raises(IntegrityError, match='"fk_audio_reports_resolved_by_users"'):
-        make_audio_report(
-            status=AudioReportStatus.RESOLVED, resolved_by=uuid4(), resolved_at=RESOLVED_AT
-        )
+        make_audio_report(**fields)
