@@ -2,19 +2,15 @@
 
 ROUTES gives each route the row of the table that may use it. What each guard does for each kind
 of account is tested in test_role_access.py; this file checks that every route has the right one.
+Every guard depends on get_current_user, whose 401s are tested there too.
 """
 
 import inspect
-import re
 from collections.abc import Callable
-from http import HTTPStatus
 from typing import Any
-from uuid import uuid4
 
-import pytest
 from fastapi.routing import APIRoute
-from fastapi.testclient import TestClient
-from test_student_responses import API_PREFIX, api_routes
+from test_student_responses import api_routes
 
 from app.accounts.interface import (
     can_manage_content,
@@ -24,7 +20,6 @@ from app.accounts.interface import (
     require_player,
     require_staff,
 )
-from app.errors import ErrorCode
 from app.models.enums import ClassStaffRole
 
 # no access token: sign-up, login and email links, the refresh cookie, and signed media links
@@ -169,18 +164,3 @@ def test_every_route_has_the_guard_of_its_row() -> None:
     }
 
     assert found == ROUTES
-
-
-@pytest.mark.parametrize(
-    "method, path",
-    [pytest.param(*key, id=" ".join(key)) for key, row in ROUTES.items() if row != PUBLIC],
-)
-def test_a_request_without_a_token_is_refused(
-    client: TestClient, assert_error: Callable[..., None], method: str, path: str
-) -> None:
-    # guards run before the path and body are read, so any ids and no body will do
-    url = API_PREFIX + re.sub(r"\{[^}]+\}", lambda _: str(uuid4()), path)
-
-    response = client.request(method, url)
-
-    assert_error(response, HTTPStatus.UNAUTHORIZED, ErrorCode.NOT_AUTHENTICATED)

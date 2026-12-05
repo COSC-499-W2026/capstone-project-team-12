@@ -8,6 +8,7 @@ not the game, not its location row, and no photo is saved.
 from collections.abc import Callable
 from datetime import UTC, datetime
 from http import HTTPStatus
+from operator import attrgetter
 from pathlib import Path
 from typing import Any
 
@@ -49,21 +50,11 @@ def test_every_game_route_is_tried_with_another_students_game() -> None:
     assert set(GAME_REQUESTS) == {key for key in ROUTES if "{game_id}" in key[1]}
 
 
-def snapshot(game: GameSession, row: SessionLocation) -> tuple[Any, ...]:
-    """What a game route can change: the game and its current location row."""
-    return (
-        game.state,
-        game.current_position,
-        game.last_activity_at,
-        game.shuffles_used,
-        row.status,
-        row.attempts_used,
-        row.arrived_at,
-        row.last_lat,
-        row.last_lng,
-        row.last_ping_at,
-        row.location_id,
-    )
+# what a game route can change: the game and its current location row
+GAME_FIELDS = attrgetter("state", "current_position", "last_activity_at", "shuffles_used")
+ROW_FIELDS = attrgetter(
+    "status", "attempts_used", "arrived_at", "last_lat", "last_lng", "last_ping_at", "location_id"
+)
 
 
 @pytest.mark.usefixtures("ocr_queue")
@@ -95,7 +86,7 @@ def test_another_students_game_is_not_found(
         make_class_staff(school_class, user, role=ClassStaffRole.ASSISTANT)
     # the refused request rolls back, which must not remove the game
     db.commit()
-    before = snapshot(game, row)
+    before = (GAME_FIELDS(game), ROW_FIELDS(row))
     url = API_PREFIX + path.replace("{game_id}", str(game.id))
     request = GAME_REQUESTS[(method, path)]
 
@@ -104,5 +95,5 @@ def test_another_students_game_is_not_found(
     assert_error(response, HTTPStatus.NOT_FOUND, ErrorCode.NOT_FOUND)
     db.refresh(game)
     db.refresh(row)
-    assert snapshot(game, row) == before
+    assert (GAME_FIELDS(game), ROW_FIELDS(row)) == before
     assert list(stored_media_dir.rglob("*")) == []
