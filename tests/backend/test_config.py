@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.config import Settings, get_settings
+from app.config import PHOTO_READ_SECONDS, Settings, get_settings
 
 
 def test_defaults_point_to_local_development(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -85,6 +85,19 @@ def test_photo_processing_timeout_defaults_to_120_seconds(monkeypatch: pytest.Mo
     assert Settings(_env_file=None).photo_processing_timeout_seconds == 120
     monkeypatch.setenv("PHOTO_PROCESSING_TIMEOUT_SECONDS", "300")
     assert Settings(_env_file=None).photo_processing_timeout_seconds == 300
+
+
+# with no more than the seconds a photo is read in, every upload would be OCR_BUSY
+@pytest.mark.parametrize(("seconds", "allowed"), [(PHOTO_READ_SECONDS, False), (7, True)])
+def test_photo_processing_timeout_leaves_time_to_read_a_photo(
+    monkeypatch: pytest.MonkeyPatch, seconds: int, allowed: bool
+) -> None:
+    monkeypatch.setenv("PHOTO_PROCESSING_TIMEOUT_SECONDS", str(seconds))
+    if allowed:
+        assert Settings(_env_file=None).photo_processing_timeout_seconds == seconds
+    else:
+        with pytest.raises(ValidationError, match="photo_processing_timeout_seconds"):
+            Settings(_env_file=None)
 
 
 @pytest.mark.parametrize(
