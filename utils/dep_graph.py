@@ -17,6 +17,10 @@ Rules:
   3. Shared code must not import a component or the entry layer.
   4. Components must not import the entry layer.
   5. Every module belongs to a component, core or entry (add new shared modules to CORE).
+  6. No cycles between modules of one group (a cycle across groups already breaks rules 1-4).
+  7. A component's own modules don't import its interface (the interface imports them).
+  8. Components and shared code don't call db.commit() or db.rollback(); the entry layer
+     commits (app.services.email_sender is a job that commits per email). Savepoints may.
 """
 
 from __future__ import annotations
@@ -42,6 +46,8 @@ COMPONENTS = {
 # errors: AppError and the error codes every component raises
 CORE = {"config", "db", "errors", "models", "services"}
 ENTRY = {"main", "api", "cli"}  # HTTP API and command-line jobs
+# The email job commits after each send, like an entry point (see its docstring)
+MAY_COMMIT = {"app.services.email_sender"}
 
 Graph = dict[str, set[str]]
 
@@ -77,6 +83,21 @@ def imports_of(path: Path, module: str) -> set[str]:
             # "from app.content import interface" imports a submodule, not a name
             found.update(f"{target}.{alias.name}" for alias in node.names)
     return {name for name in found if name == "app" or name.startswith("app.")}
+
+
+def transactions_of(path: Path) -> list[tuple[int, str]]:
+    """Return the line and name of each db.commit() or db.rollback() call in one file."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    calls = [
+        (node.lineno, node.func.attr)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in {"commit", "rollback"}
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "db"
+    ]
+    return sorted(calls)
 
 
 def known_module(name: str, modules: set[str]) -> str | None:
@@ -144,6 +165,8 @@ def edge_problems(src: str, dst: str) -> list[str]:
         problems.append(f"rule 3: shared module {src} imports {dst}")
     if gs in COMPONENTS and gd == "entry":
         problems.append(f"rule 4: {src} imports the entry layer ({dst})")
+    if gs in COMPONENTS and gs == gd and dst == f"app.{gd}.interface":
+        problems.append(f"rule 7: {src} imports its own interface; import the module instead")
     return problems
 
 
@@ -162,6 +185,21 @@ def check(modules: set[str], edges: Graph) -> list[str]:
         if m != "app" and group(m) == "other"
     ]
     problems += ["rule 2: component cycle " + " -> ".join(c) for c in find_cycles(components)]
+    same_group = {src: {d for d in dsts if group(d) == group(src)} for src, dsts in edges.items()}
+    problems += ["rule 6: module cycle " + " -> ".join(c) for c in find_cycles(same_group)]
+    return problems
+
+
+def transaction_problems(app_dir: Path) -> list[str]:
+    """Return the rule 8 problems: a component or shared module that commits or rolls back."""
+    problems: list[str] = []
+    for path in sorted(app_dir.rglob("*.py")):
+        module = module_name(path, app_dir)
+        if group(module) in {*COMPONENTS, "core"} and module not in MAY_COMMIT:
+            problems += [
+                f"rule 8: {module} calls db.{name}() on line {line}; the route commits"
+                for line, name in transactions_of(path)
+            ]
     return problems
 
 
@@ -219,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     modules, edges = collect(APP_DIR)
-    problems = check(modules, edges)
+    problems = check(modules, edges) + transaction_problems(APP_DIR)
     print(f"{len(modules)} modules, {sum(len(t) for t in edges.values())} import edges")
     print("\n".join(problems) or "All dependency rules pass.")
     text = report(modules, edges, problems)
