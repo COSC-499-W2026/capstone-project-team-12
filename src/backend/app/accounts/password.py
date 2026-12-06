@@ -51,6 +51,14 @@ def verified_password_hash(email: str, password: str, db: Session) -> str | None
     the meantime locks the user afterwards and checks the hash is still this one (login).
     """
     user = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
+    return matched_password_hash(user, password)
+
+
+def matched_password_hash(user: User | None, password: str) -> str | None:
+    """The user's stored hash if the password matches it, or None (also for no user or no
+    password). Uses the hash already loaded; the same re-check applies as for
+    verified_password_hash.
+    """
     password_bytes = password.encode()
     # bcrypt raises past 72 bytes, and registration caps passwords at 70, so longer is never right
     if user is None or user.password_hash is None or len(password_bytes) > 72:

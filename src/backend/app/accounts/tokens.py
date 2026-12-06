@@ -142,7 +142,12 @@ def validate_refresh_token(token: str, db: Session) -> UUID | None:
 
 def revoke_refresh_tokens(user_id: UUID, db: Session) -> None:
     """Revokes all refresh tokens for the given user_id.
-    This function does not commit: the caller owns the transaction"""
+    This function does not commit: the caller owns the transaction.
+
+    Lock the user row first (lock_user), in the same transaction. Without it, a token that a
+    refresh or login is creating at the same time is missed; and a refresh locks the user before
+    its token, so locking the tokens first could deadlock with it.
+    """
     # tokens revoked earlier keep the time they were revoked
     stmt = (
         update(RefreshToken)

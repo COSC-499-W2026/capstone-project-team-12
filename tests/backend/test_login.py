@@ -17,7 +17,6 @@ from sqlalchemy.orm import Session
 from app.accounts import email_links as email_links_module
 from app.accounts import login as login_module
 from app.accounts.email_links import reset_password
-from app.accounts.interface import revoke_all_refresh_tokens
 from app.accounts.login import login_account
 from app.accounts.password import hash_password
 from app.accounts.tokens import (
@@ -25,6 +24,7 @@ from app.accounts.tokens import (
     TokenPair,
     create_refresh_token,
     encode_jwt,
+    revoke_refresh_tokens,
     rotate_tokens,
 )
 from app.config import get_settings
@@ -134,7 +134,7 @@ def test_invalid_password(client: TestClient, student: User):
 def test_revoke_tokens(client: TestClient, db: Session, student: User):
     refresh_token = login(client).cookies["refresh_token"]
 
-    revoke_all_refresh_tokens(student.id, db)
+    revoke_refresh_tokens(student.id, db)
 
     revoked = db.scalars(
         select(RefreshToken.revoked_at).where(RefreshToken.user_id == student.id)

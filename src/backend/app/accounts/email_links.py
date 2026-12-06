@@ -1,13 +1,15 @@
 """Email verification, the forgot-password request, the password reset, the first password
 of a staff account an admin created, and a signed-in user's change of password.
 
-A request that can't be served gets the same answer and does nothing: an unknown or inactive
-address, a resend for an address that is already verified or still has a verify mail waiting,
-or a reset for one that isn't verified (reset links only go to verified addresses). The
-3-per-hour limit works the same way, by quietly not queueing, since a 429 only for addresses
-that exist would give them away. It counts queued mails, the verification email sent at
-sign-up included, not requests. Response times still differ a little between real and
-unknown addresses. Nothing here commits; the route does.
+A request for an email that can't be served gets the same answer and does nothing: an unknown
+or inactive address, a resend for an address that is already verified or still has a verify
+mail waiting, or a reset for one that isn't verified (reset links only go to verified
+addresses). The 3-per-hour limit works the same way, by quietly not queueing, since a 429 only
+for addresses that exist would give them away. It counts queued mails, the verification email
+sent at sign-up included, not requests. Response times still differ a little between real and
+unknown addresses. A change of password sends no email and has its own errors.
+
+Nothing here commits; the route does.
 """
 
 from collections.abc import Callable
@@ -19,8 +21,8 @@ from sqlalchemy.orm import Session
 
 from app.accounts.password import (
     hash_password,
+    matched_password_hash,
     validate_password_security,
-    verified_password_hash,
 )
 from app.accounts.tokens import create_refresh_token, revoke_refresh_tokens
 from app.errors import AppError, ErrorCode
@@ -70,10 +72,12 @@ def change_password(user: User, current_password: str, new_password: str, db: Se
     """Replace the signed-in user's password and return a new refresh token for this device.
 
     A wrong current password is INVALID_CREDENTIALS (401); a new one that breaks the rules or is
-    the same as the current one is VALIDATION_ERROR (422). On success, unused reset and
-    set-password links stop working and every other refresh token is revoked.
+    the same as the current one is VALIDATION_ERROR (422). An account deactivated during the
+    request is ACCOUNT_DISABLED (403). On success, unused reset and set-password links stop working
+    and every other refresh token is revoked.
     """
-    verified = verified_password_hash(user.email, current_password, db)
+    # the user's own row, not a lookup by email, which an admin may correct meanwhile
+    verified = matched_password_hash(user, current_password)
     if verified is None:
         raise AppError(ErrorCode.INVALID_CREDENTIALS)
     validate_password_security(new_password)
@@ -84,6 +88,8 @@ def change_password(user: User, current_password: str, new_password: str, db: Se
         )
     password_hash = hash_password(new_password)  # slow (bcrypt), so before the lock
     lock_user(user.id, db)  # reloads user; email_tokens are only touched with the user locked
+    if not user.is_active:  # deactivated while bcrypt ran, which signed it out everywhere
+        raise AppError(ErrorCode.ACCOUNT_DISABLED, "Your account has been disabled.")
     if user.password_hash != verified:  # changed by another request while bcrypt ran unlocked
         raise AppError(ErrorCode.INVALID_CREDENTIALS)
     user.password_hash = password_hash

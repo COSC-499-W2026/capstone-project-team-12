@@ -46,7 +46,7 @@ from app.accounts.staff import (
     set_staff_active,
     update_user,
 )
-from app.accounts.tokens import revoke_refresh_tokens, set_refresh_cookie
+from app.accounts.tokens import set_refresh_cookie
 from app.config import get_settings
 from app.db import get_db
 from app.engagement.interface import require_active_enrolment
@@ -209,14 +209,3 @@ def can_manage_content(user: Annotated[User, Depends(get_current_user)]) -> None
             ErrorCode.FORBIDDEN_ROLE,
             "You do not have the required permissions to perform this action.",
         )
-
-
-def revoke_all_refresh_tokens(user_id: UUID, db: Session) -> None:
-    """Revoke every refresh token of the user. Doesn't commit.
-
-    Lock the user row first (FOR NO KEY UPDATE, as a password reset does), in the same
-    transaction. Without it, a token that a refresh or login is creating at the same time is
-    missed; and a refresh locks the user before its token, so locking the tokens first could
-    deadlock with it.
-    """
-    revoke_refresh_tokens(user_id, db)
