@@ -28,7 +28,7 @@ from app.services.email import EmailService
 
 def test_refreshes_sent_at_once_rotate_only_once(test_engine: Engine) -> None:
     """Five refreshes with the same token racing, each in its own committed transaction (the
-    savepoint session the other tests use can't run two at once)."""
+    savepoint `db` session can't run two at once)."""
     with Session(test_engine, expire_on_commit=False) as setup:
         user = User(
             email=f"{uuid4().hex[:12]}@example.com",
