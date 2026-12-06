@@ -5,9 +5,10 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.content import interface as content
 from app.game.control import lock_open_game, session_not_active
-from app.game.progress import current_row, game_changed, moved_on
-from app.models.enums import SessionState
+from app.game.progress import current_row, game_changed, inactive_location, moved_on
+from app.models.enums import LocationStatus, SessionState
 
 
 def record_clue_play(
@@ -18,7 +19,8 @@ def record_clue_play(
     `position` and `shuffles_used` are what the app last saw: a shuffle keeps the position but
     replaces the location, so a late play from before it must not count for the new one.
     404 NOT_FOUND for another student's game, 409 SESSION_NOT_ACTIVE unless the game is active,
-    409 STATE_CHANGED if either is out of date; nothing is written then. A play is a
+    409 STATE_CHANGED if either is out of date or the location was deactivated while
+    navigating; nothing is written then. A verifying row still counts. A play is a
     game action, so it sets last_activity_at. Flushed; doesn't commit.
     """
     game = lock_open_game(student_id, game_id, db)
@@ -29,6 +31,10 @@ def record_clue_play(
     if position != game.current_position:
         raise moved_on(game)
     row = current_row(game, db)
+    if row.status == LocationStatus.NAVIGATING and not content.is_location_active(
+        row.location_id, db
+    ):
+        raise inactive_location(game)
     row.clue_plays += 1
     game.last_activity_at = datetime.now(UTC)
     db.flush()
