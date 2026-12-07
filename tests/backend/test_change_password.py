@@ -70,11 +70,12 @@ def assert_nothing_changed(client: TestClient, user: User, refresh_token: str) -
 
 
 def test_the_new_password_replaces_the_old_one(
-    client: TestClient, change: Callable[..., Any], user: User
+    client: TestClient, change: Callable[..., Any], user: User, transaction_calls: list[str]
 ) -> None:
     response = change(user)
 
     assert (response.status_code, response.json()) == (HTTPStatus.OK, {"status": "ok"})
+    assert transaction_calls.count("commit") == 1
     assert login(client, user, NEW).status_code == HTTPStatus.OK
     assert_error(login(client, user, OLD), HTTPStatus.UNAUTHORIZED, ErrorCode.INVALID_CREDENTIALS)
 
@@ -152,7 +153,7 @@ def test_the_same_wrong_password_twice_is_a_wrong_password(
 
 
 def test_an_email_corrected_during_the_request_doesnt_refuse_the_password(
-    client: TestClient, change: Callable[..., Any], user: User
+    client: TestClient, change: Callable[..., Any], user: User, transaction_calls: list[str]
 ) -> None:
     """An admin corrects the email after the request has read the user: the current password is
     still checked against this account, not looked up by the old address."""
@@ -169,6 +170,7 @@ def test_an_email_corrected_during_the_request_doesnt_refuse_the_password(
     client.app.dependency_overrides[get_current_user] = read_then_corrected
 
     assert change(user).status_code == HTTPStatus.OK
+    assert transaction_calls.count("commit") == 1
 
 
 def test_an_account_deactivated_during_the_request_gets_no_new_session(
