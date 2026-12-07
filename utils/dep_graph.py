@@ -18,10 +18,14 @@ Rules:
   4. Components must not import the entry layer.
   5. Every module belongs to a component, core or entry (add new shared modules to CORE).
   6. No cycles between modules of one group (a cycle across groups already breaks rules 1-4).
+     Imports under "if TYPE_CHECKING:" don't count, since they never run; imports inside
+     functions do count.
   7. A component's own modules don't import its interface (the interface imports them).
-  8. Components and shared code don't commit or roll back the session (checked only on a session
-     named db); the entry layer commits (app.services.email_sender is a job that commits per
-     email). Savepoints may.
+  8. Components and shared code don't commit, roll back or begin the session; the entry layer
+     commits (app.services.email_sender is a job that commits per email). Savepoints may.
+     A session is a variable or attribute named db or session, or with db or session as a
+     word in its name (db, session, self.db, db_session). A savepoint under another name
+     (locks, preview) is not checked.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ import argparse
 import ast
 import sys
 from collections import defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,12 +75,30 @@ def resolve(node: ast.ImportFrom, package: str) -> str:
     return ".".join(base + ([node.module] if node.module else []))
 
 
-def imports_of(path: Path, module: str) -> set[str]:
-    """Return the app.* names that one file imports."""
+def is_type_checking(test: ast.expr) -> bool:
+    """Return True for the test of 'if TYPE_CHECKING:' or 'if typing.TYPE_CHECKING:'."""
+    return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+        isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+    )
+
+
+def walk_runtime(node: ast.AST) -> Iterator[ast.AST]:
+    """Like ast.walk, but skips the body of 'if TYPE_CHECKING:', which never runs."""
+    yield node
+    if isinstance(node, ast.If) and is_type_checking(node.test):
+        children: list[ast.AST] = list(node.orelse)
+    else:
+        children = list(ast.iter_child_nodes(node))
+    for child in children:
+        yield from walk_runtime(child)
+
+
+def imports_of(path: Path, module: str, runtime_only: bool = False) -> set[str]:
+    """Return the app.* names that one file imports (runtime_only: not under TYPE_CHECKING)."""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     package = module if path.name == "__init__.py" else module.rpartition(".")[0]
     found: set[str] = set()
-    for node in ast.walk(tree):
+    for node in walk_runtime(tree) if runtime_only else ast.walk(tree):
         if isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
@@ -86,17 +109,27 @@ def imports_of(path: Path, module: str) -> set[str]:
     return {name for name in found if name == "app" or name.startswith("app.")}
 
 
+def is_session(node: ast.expr) -> bool:
+    """Return True for db, session, self.db, db_session and similar names."""
+    if isinstance(node, ast.Attribute):
+        name = node.attr
+    elif isinstance(node, ast.Name):
+        name = node.id
+    else:
+        return False
+    return not {"db", "session"}.isdisjoint(name.split("_"))
+
+
 def transactions_of(path: Path) -> list[tuple[int, str]]:
-    """Return the line and name of each commit() or rollback() on a session named db in one file."""
+    """Return the line and call (e.g. self.db.commit) of each commit, rollback or begin."""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     calls = [
-        (node.lineno, node.func.attr)
+        (node.lineno, ast.unparse(node.func))
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
-        and node.func.attr in {"commit", "rollback"}
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "db"
+        and node.func.attr in {"commit", "rollback", "begin"}
+        and is_session(node.func.value)
     ]
     return sorted(calls)
 
@@ -108,13 +141,14 @@ def known_module(name: str, modules: set[str]) -> str | None:
     return name if name in modules else None
 
 
-def collect(app_dir: Path) -> tuple[set[str], Graph]:
+def collect(app_dir: Path, runtime_only: bool = False) -> tuple[set[str], Graph]:
     """Return every module under app_dir and the import edges between them."""
     files = {module_name(path, app_dir): path for path in sorted(app_dir.rglob("*.py"))}
     modules = set(files)
     edges: Graph = {}
     for module, path in files.items():
-        targets = {known_module(name, modules) for name in imports_of(path, module)}
+        names = imports_of(path, module, runtime_only)
+        targets = {known_module(name, modules) for name in names}
         found = {t for t in targets if t is not None and t != module}
         # "from app.content import interface" lists app.content too; keep only the submodule
         edges[module] = {t for t in found if not any(o.startswith(t + ".") for o in found)}
@@ -157,7 +191,7 @@ def find_cycles(graph: Graph) -> list[list[str]]:
 
 
 def edge_problems(src: str, dst: str) -> list[str]:
-    """Return the rule 1, 3 and 4 problems of one import."""
+    """Return the rule 1, 3, 4 and 7 problems of one import."""
     gs, gd = group(src), group(dst)
     problems = []
     if gs in COMPONENTS and gd in COMPONENTS and gs != gd and dst != f"app.{gd}.interface":
@@ -171,8 +205,11 @@ def edge_problems(src: str, dst: str) -> list[str]:
     return problems
 
 
-def check(modules: set[str], edges: Graph) -> list[str]:
-    """Return every broken rule as a readable message (empty list if all rules pass)."""
+def check(modules: set[str], edges: Graph, runtime_edges: Graph | None = None) -> list[str]:
+    """Return every broken rule as a readable message (empty list if all rules pass).
+
+    runtime_edges (from collect(runtime_only=True)) is what rule 6 uses; the default is edges.
+    """
     problems: list[str] = []
     components: Graph = defaultdict(set)
     for src in sorted(edges):
@@ -186,7 +223,8 @@ def check(modules: set[str], edges: Graph) -> list[str]:
         if m != "app" and group(m) == "other"
     ]
     problems += ["rule 2: component cycle " + " -> ".join(c) for c in find_cycles(components)]
-    same_group = {src: {d for d in dsts if group(d) == group(src)} for src, dsts in edges.items()}
+    runtime = edges if runtime_edges is None else runtime_edges
+    same_group = {src: {d for d in dsts if group(d) == group(src)} for src, dsts in runtime.items()}
     problems += ["rule 6: module cycle " + " -> ".join(c) for c in find_cycles(same_group)]
     return problems
 
@@ -198,8 +236,8 @@ def transaction_problems(app_dir: Path) -> list[str]:
         module = module_name(path, app_dir)
         if group(module) in {*COMPONENTS, "core"} and module not in MAY_COMMIT:
             problems += [
-                f"rule 8: {module} calls db.{name}() on line {line}; the route commits"
-                for line, name in transactions_of(path)
+                f"rule 8: {module} calls {call}() on line {line}; the route commits"
+                for line, call in transactions_of(path)
             ]
     return problems
 
@@ -258,7 +296,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     modules, edges = collect(APP_DIR)
-    problems = check(modules, edges) + transaction_problems(APP_DIR)
+    runtime_edges = collect(APP_DIR, runtime_only=True)[1]
+    problems = check(modules, edges, runtime_edges) + transaction_problems(APP_DIR)
     print(f"{len(modules)} modules, {sum(len(t) for t in edges.values())} import edges")
     print("\n".join(problems) or "All dependency rules pass.")
     text = report(modules, edges, problems)
