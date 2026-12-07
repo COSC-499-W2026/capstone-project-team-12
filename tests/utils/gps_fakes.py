@@ -11,6 +11,8 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 
+from gps_replay import Api, Step, replay
+
 
 class FakeSend:
     """A stand-in for gps_replay's Send: answers each call with the next queued answer for its
@@ -98,3 +100,30 @@ def echo_server() -> Iterator[str]:
     finally:
         server.shutdown()
         server.server_close()
+
+
+HEADER = "t_s,lat,lng,accuracy_m"
+GAME = "game-1"
+PING = f"/api/v1/games/{GAME}/navigation/ping"
+STEPS = [Step(0, 49.94, -119.39, 5), Step(5, 49.9399, -119.39, 5), Step(30, 49.9395, -119.39, 60)]
+
+
+def route(*rows: str) -> list[str]:
+    return [HEADER, *rows]
+
+
+def ping_answer(code: str, *, speak: bool = True, can_confirm: bool = False) -> dict[str, Any]:
+    trend = "closer" if code == "NAV_GETTING_CLOSER" else None
+    feedback = {"code": code, "audio_url": "/media/x"}
+    return {"trend": trend, "can_confirm": can_confirm, "speak": speak, "feedback": feedback}
+
+
+def playing(*pings: Any, stage: str = "navigation") -> FakeSend:
+    """The fake API of GAME with these ping answers."""
+    return fake_game_api(GAME, *pings, stage=stage)
+
+
+def run(send: FakeSend, steps: list[Step] = STEPS, **kwargs: Any) -> tuple[int, list[str]]:
+    lines: list[str] = []
+    code = replay(steps, Api(send, "token"), GAME, sleep=lambda _: None, out=lines.append, **kwargs)
+    return code, lines
