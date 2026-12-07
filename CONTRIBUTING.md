@@ -56,8 +56,9 @@ CI automatically checks:
 - Alembic migrations
 - the dependency rules (`utils/dep_graph.py`) and that the OpenAPI document can be generated
 - a stacked PR (its base is another PR's branch) has no merge commits: update it with rebase
-- pytest
-- test coverage
+- pytest (in parallel) and test coverage
+
+A PR that only changes `docs/` or `README.md` skips the backend checks.
 
 ## API changes
 

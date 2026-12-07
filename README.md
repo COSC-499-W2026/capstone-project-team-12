@@ -119,6 +119,7 @@ source .venv/bin/activate            # Windows: see below
 pip install -r requirements-dev.txt  # pinned runtime and development packages
 
 pytest                               # tests (in tests/backend and tests/utils)
+pytest -n auto                       # same, in parallel (the database user needs CREATEDB)
 ruff check . ../../tests ../../utils   # lint
 ruff format . ../../tests ../../utils  # format
 mypy                                 # type check (strict)
