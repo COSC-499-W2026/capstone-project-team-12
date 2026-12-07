@@ -4,7 +4,7 @@
 
 Week 13 (Nov 30 – Dec 6)
 
-**This week** I merged nine PRs. Five were the PRs left open last week: Basic games in one building (#433, #434), `require_player` on the game routes (#450) and two #348 follow-ups. The other four were new: `PATCH /me/profile` through one accounts service (#472), the security tests for #18, the admin photo rate limit (#515) and clue plays on a deactivated location (#500). Eddy approved all nine, Fabiha eight and Kaedyn six. Two PRs are still open: the CI rule checks (#526) and the README diagrams (#37).
+**This week** I merged ten PRs. Five were the PRs left open last week: Basic games in one building (#433, #434), `require_player` on the game routes (#450) and two #348 follow-ups. The other five were new: `PATCH /me/profile` through one accounts service (#472), the security tests for #18, clue plays on a deactivated location (#500), CI rule checks (#526) and the README diagrams (#37). Eddy approved all ten, and Fabiha and Kaedyn approved eight each. One PR is still open: the admin photo rate limit (#515).
 
 | PR | What | Files | Lines | Tests | Status |
 |---|---|---|---|---|---|
@@ -15,10 +15,10 @@ Week 13 (Nov 30 – Dec 6)
 | #480 | `require_player` on the game routes (#450) | 6 | +94 / -44 | 3 | Merged Dec 4 |
 | #538 | `PATCH /me/profile` calls one accounts service (#472) | 4 | +75 / -12 | 1 | Merged Dec 4 |
 | #559 | Authorization table, game ownership and answer leak tests (#18) | 3 | +490 / -0 | 5 | Merged Dec 6 |
-| #565 | Refuse admin photo uploads before the rate limit counts them (#515) | 2 | +19 / -3 | 1 | Merged Dec 6 |
 | #570 | Refuse a clue play on a deactivated location (#500) | 3 | +44 / -10 | 0 | Merged Dec 6 |
-| #568 | CI checks for module cycles and service commits (#526) | 6 | +104 / -5 | – | Open, waiting for review |
-| #572 | Updated architecture diagram and DFDs in the README (#37) | 9 | +57 / -15 | – | Open, waiting for review |
+| #568 | CI checks for module cycles and service commits (#526) | 6 | +104 / -5 | 4 | Merged Dec 6 |
+| #572 | Updated architecture diagram and DFDs in the README (#37) | 9 | +57 / -15 | 0 | Merged Dec 6 |
+| #565 | Refuse admin photo uploads before the rate limit counts them (#515) | 2 | +19 / -3 | – | Open, waiting for review |
 
 Tests are new test functions (a parametrized test counts once, a rewritten test doesn't). Generated files are not included.
 
@@ -132,20 +132,6 @@ Tests are new test functions (a parametrized test counts once, a rewritten test 
 
 **Tests:** 5 integration tests. Happy path: every route has the guard of its table row. Abnormal: a refused request (wrong stage, too far, too soon) leaks nothing in its error body. Negative: another student, the class owner and a TA get 404 on all 12 game routes, and the game doesn't change. The full suite passed before merge.
 
-## PR #565: Refuse admin photo uploads before the rate limit counts them (#515)
-
-**Requirement:** As part of #515, an admin's photo upload is refused with 403. Refused admin uploads still counted toward the photo limit, so the 11th got 429 instead. Therefore, the photo limit now checks the role first. Students and staff don't change.
-
-**Generated code review:** I found nothing to fix in the generated code.
-
-**Code quality:** No temporary workaround. The changed function, `photo_rate_limit`, is 3 lines.
-
-**Teammate review:** Eddy found nothing blocking. He checked that the role check still runs once per request.
-
-**Design:** Written in `app/api/rate_limit.py`, the entry layer, where the limit already runs as a dependency. It guards 2.6 Count photo, finish location.
-
-**Tests:** 1 integration test in `tests/backend/test_rate_limit.py`. Negative: with the limit set to 1, an admin uploads twice and gets 403 both times, never 429. Happy path: the existing student limit test passes unchanged. The full suite passed before merge.
-
 ## PR #570: Refuse a clue play on a deactivated location (#500)
 
 **Requirement:** As part of #500, a student plays the clue of the current location. If staff deactivated that location while the student was on the way, the play still counted and showed up in class analytics. Therefore, such a play now gets 409 `STATE_CHANGED`, like pings and confirm-arrival. A play after arrival still counts.
@@ -159,6 +145,18 @@ Tests are new test functions (a parametrized test counts once, a rewritten test 
 **Design:** Written in `app/game/clue_plays.py`, which already refuses late plays. It asks content whether the location is active through the content interface. It is process 2.9 Record clue play, which now reads D4.
 
 **Tests:** No new test functions; two cases were added to existing tests in `tests/backend/test_clue_plays.py`. Negative: a play on a deactivated location while navigating gets 409 and writes nothing. Happy path: a play on a deactivated location after arrival still counts. The full suite passed before merge.
+
+## PR #568: CI checks for module cycles and service commits (#526)
+
+**Requirement:** As part of #526, CI now fails on an import cycle inside a component, a component importing its own interface, or a component service that commits. A stacked PR with a merge commit gets a red check. Main already passes all of them.
+
+**Generated code review:** One docstring said "rule" where it meant "rules". Therefore, I fixed it.
+
+**Tests:** 4 unit tests in `tests/utils/test_dep_graph.py`, one per new rule, plus one that routes, savepoints and the email job still pass. Eddy and Kaedyn approved it.
+
+## PR #572: Updated architecture diagram and DFDs in the README (#37)
+
+**Requirement:** As part of #37, the README shows the system architecture and every DFD, each with a short explanation. The diagrams are embedded as SVGs, and the names in the text match the diagrams and the code. I used AI to compare the README with the diagrams and the code. It caught wrong names and numbers, which I fixed. Eddy and Kaedyn approved it, and Kaedyn checked that every diagram renders.
 
 ## Other work this week
 
@@ -181,4 +179,4 @@ Tests are new test functions (a parametrized test counts once, a rewritten test 
 Most of what I caught was repeated test code: copied fixtures, extra mocks and assertions other tests already make (#493, #497, #537, #541, #567). On #560, a success test couldn't show that the route commits. On #563, a second pass found a 500 error: after the 90-day purge, a retried photo at the same location broke a unique index. On #546 and #547, a 160-line docstring was out of date, so I asked to fold the two PRs and shorten it. On #560, the PR changed two race outcomes under a `refactor:` title, so I asked for `fix:`.
 - **Team log:** I wrote the week 13 team log.
 - **Presentation (M1, Dec 4):** I prepared the `demo/presentation` branch, which runs the demo page against our backend. It is a separate branch, not merged into main. This week I added 13 commits (18 files, +1036 / -277). The backend now loads demo accounts, content and a class on start. The demo page gained the profile page, the password reset and email-link pages, clue-play counts, Advancing games and shuffle. I also rewrote the demo plan with a quick start. I made the first draft of our slides.
-- **Next week:** get the two open PRs merged (#37, #526). Start the winter-break refactors: routes that import only through interfaces and the file splits (#521–#536). Update four rows of the authorization test table once #569 lands.
+- **Next week:** get #515 merged. Start the winter-break refactors: routes that import only through interfaces and the file splits (#521–#536). Update four rows of the authorization test table once #569 lands.
