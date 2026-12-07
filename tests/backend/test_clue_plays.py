@@ -45,10 +45,28 @@ def record(game: GameSession, db: Session, position: int = 1, shuffles_used: int
     return record_clue_play(game.student_id, game.id, position, shuffles_used, db)
 
 
+@pytest.mark.parametrize(
+    "row_fields",
+    [
+        {},
+        {
+            "status": LocationStatus.VERIFYING,
+            "arrived_at": NOW - timedelta(minutes=1),
+            "deactivated": True,
+        },
+    ],
+    ids=["navigating", "deactivated-verifying"],
+)
 def test_each_play_adds_one_and_counts_as_a_game_action(
-    db: Session, playing: Callable[..., Any]
+    db: Session,
+    playing: Callable[..., Any],
+    deactivated_location_id: Callable[[], UUID],
+    row_fields: dict[str, Any],
 ) -> None:
-    game, row = playing()
+    fields = dict(row_fields)
+    if fields.pop("deactivated", False):
+        fields["location_id"] = deactivated_location_id()
+    game, row = playing(**fields)
 
     counts = [record(game, db) for _ in range(3)]
 
@@ -101,32 +119,41 @@ def test_a_late_play_from_before_a_shuffle_is_not_counted_for_the_new_location(
 
 
 @pytest.mark.parametrize(
-    ("game_fields", "position", "shuffles_used", "code"),
+    ("game_fields", "position", "shuffles_used", "deactivated", "code"),
     [
-        ({}, 2, 0, ErrorCode.STATE_CHANGED),
+        ({}, 2, 0, False, ErrorCode.STATE_CHANGED),
         (
             {"state": SessionState.PAUSED, "paused_at": AN_HOUR_AGO},
             1,
             0,
+            False,
             ErrorCode.SESSION_NOT_ACTIVE,
         ),
         (
             {"state": SessionState.ABANDONED, "end_reason": SessionEndReason.QUIT},
             1,
             0,
+            False,
             ErrorCode.SESSION_NOT_ACTIVE,
         ),
+        ({}, 1, 0, True, ErrorCode.STATE_CHANGED),
     ],
+    ids=["moved-on", "paused", "abandoned", "deactivated-navigating"],
 )
 def test_refused_without_changes(
     db: Session,
     playing: Callable[..., Any],
+    deactivated_location_id: Callable[[], UUID],
     game_fields: dict[str, Any],
     position: int,
     shuffles_used: int,
+    deactivated: bool,
     code: ErrorCode,
 ) -> None:
-    game, row = playing(game=game_fields)
+    fields: dict[str, Any] = {}
+    if deactivated:
+        fields["location_id"] = deactivated_location_id()
+    game, row = playing(game=game_fields, **fields)
 
     with pytest.raises(AppError) as error:
         record(game, db, position, shuffles_used)
