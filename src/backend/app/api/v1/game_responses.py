@@ -49,7 +49,7 @@ class GameStatusResponse(BaseModel):
 
 
 class GameEngagementResponse(BaseModel):
-    """What the game added to the student's engagement. A streak field comes with A13 (#87)."""
+    """What the game added to the student's engagement: level, level-up, new badges and streak."""
 
     level: int = Field(
         ge=1, le=5, description="The level in the game's language as of the game's last points."
@@ -57,6 +57,13 @@ class GameEngagementResponse(BaseModel):
     level_up: bool = Field(description="Whether the game's points raised the level.")
     new_badges: list[RecentBadgeResponse] = Field(
         description="Badges the game's locations unlocked, global ones included, oldest first."
+    )
+    streak: int = Field(
+        ge=0,
+        description=(
+            "The student's streak (consecutive local days, in the app's timezone, with a completed "
+            "location) as of the game's last location points, or as of its start if it has none."
+        ),
     )
 
 

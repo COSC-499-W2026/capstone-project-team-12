@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.errors import AppError, ErrorCode
+from app.game.progress import LIVE
 from app.game.sessions import abandon_sessions, idle_condition, is_idle, session_idle_limit
 from app.models.enums import (
     Difficulty,
@@ -122,7 +123,7 @@ def status_of(game: GameSession, db: Session) -> GameStatus:
         .where(
             SessionLocation.session_id == game.id,
             # a row replaced by a shuffle is not a result, so the student never sees it
-            SessionLocation.skip_reason.is_distinct_from(SkipReason.SHUFFLED),
+            LIVE,
         )
         .order_by(SessionLocation.position)
         # the locations may have just been skipped by an UPDATE

@@ -9,6 +9,7 @@ from sqlalchemy import ColumnElement, Select, func, select
 from sqlalchemy.orm import Session
 
 from app.engagement.badges import in_language_or_global
+from app.engagement.streaks import app_calendar_date, streak_on_days
 from app.models.engagement import Achievement, PointsLedger, UserAchievement, UserLanguageStats
 from app.models.enums import Language, PointsSourceType
 
@@ -91,6 +92,7 @@ class GameEngagement:
     level: int  # in the game's language, as of the game's last location award
     level_up: bool  # whether the game's awards raised the level
     new_badges: tuple[RecentBadge, ...]  # unlocked by the game's locations, oldest first
+    streak: int  # global, as of the same point in time as the level
 
 
 def get_game_engagement(
@@ -110,6 +112,8 @@ def get_game_engagement(
 
     A game with no award yet (nothing completed) has the level the student had when it started
     (started_at, also the database's now()), no level_up and no badges.
+
+    The streak is the student's global one (all languages) as of that same point in time.
     """
     refs = [str(location_id) for location_id in session_location_ids]
     award_times = sorted(
@@ -125,7 +129,12 @@ def get_game_engagement(
     )
     if not award_times:
         before_game = _points(student_id, language, PointsLedger.created_at < started_at, db)
-        return GameEngagement(level=level_for_points(before_game), level_up=False, new_badges=())
+        return GameEngagement(
+            level=level_for_points(before_game),
+            level_up=False,
+            new_badges=(),
+            streak=_streak_as_of(student_id, started_at, inclusive=False, db=db),
+        )
 
     before = _points(student_id, language, PointsLedger.created_at < award_times[0], db)
     after = _points(student_id, language, PointsLedger.created_at <= award_times[-1], db)
@@ -145,6 +154,7 @@ def get_game_engagement(
         level=level,
         level_up=level > level_for_points(before),
         new_badges=badges,
+        streak=_streak_as_of(student_id, award_times[-1], inclusive=True, db=db),
     )
 
 
@@ -161,6 +171,21 @@ def _badges(
         )
         for unlock, achievement in db.execute(statement).all()
     )
+
+
+def _streak_as_of(student_id: UUID, until: datetime, *, inclusive: bool, db: Session) -> int:
+    """The student's streak as of `until`: from their location awards up to it, `until` itself
+    included only if `inclusive`, across all languages."""
+    cutoff = PointsLedger.created_at <= until if inclusive else PointsLedger.created_at < until
+    awarded_at = db.scalars(
+        select(PointsLedger.created_at).where(
+            PointsLedger.user_id == student_id,
+            PointsLedger.source_type == PointsSourceType.LOCATION,
+            cutoff,
+        )
+    )
+    active_days = {app_calendar_date(moment) for moment in awarded_at}
+    return streak_on_days(active_days, app_calendar_date(until))
 
 
 def _points(student_id: UUID, language: Language, until: ColumnElement[bool], db: Session) -> int:
