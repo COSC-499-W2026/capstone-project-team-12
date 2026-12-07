@@ -14,6 +14,9 @@ from uuid import UUID, uuid4
 
 import av
 import pytest
+
+# must come before any app import: app.db builds its engine from the settings at import time
+import worker_db
 from fastapi.testclient import TestClient
 from gps_replay import Api, Step, replay
 from httpx2 import Response
@@ -59,6 +62,10 @@ if TYPE_CHECKING:  # only for the annotation, so pytest_plugins below still impo
 
 # game content and photo test fixtures; importing them here would skip assert rewriting
 pytest_plugins = ["content_fixtures", "verification_fixtures"]
+
+
+def pytest_sessionfinish() -> None:
+    worker_db.drop()
 
 
 @pytest.fixture(scope="session")

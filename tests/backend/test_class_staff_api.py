@@ -53,6 +53,7 @@ def test_the_invitee_lists_and_answers_invitations(
 @pytest.mark.parametrize(
     ("method", "path"),
     [("GET", ""), ("POST", f"/{uuid4()}/accept"), ("POST", f"/{uuid4()}/decline")],
+    ids=["list", "accept", "decline"],
 )
 def test_an_admin_cannot_list_or_answer_invitations(
     client: TestClient,

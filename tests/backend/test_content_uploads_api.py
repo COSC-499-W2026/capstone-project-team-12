@@ -255,7 +255,11 @@ def test_tas_and_admins_cannot_read_coverage(
         assert str(location.room_number) not in response.text
 
 
-@pytest.mark.parametrize(("method", "url"), [("POST", audio_url(uuid4())), ("GET", COVERAGE_URL)])
+@pytest.mark.parametrize(
+    ("method", "url"),
+    [("POST", audio_url(uuid4())), ("GET", COVERAGE_URL)],
+    ids=["upload", "coverage"],
+)
 def test_every_route_needs_a_token(
     client: TestClient, assert_error: Callable[..., None], method: str, url: str
 ) -> None:
