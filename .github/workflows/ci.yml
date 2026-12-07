@@ -11,7 +11,35 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    # not paths-ignore: backend is a required check and would stay pending
+    runs-on: [self-hosted, linux, ARM64]
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Does the PR change more than docs?
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ]; then
+            # HEAD is the PR's merge commit, so HEAD^1 is the base
+            files=$(git diff --name-only HEAD^1 HEAD)
+            if [ -n "$files" ] && ! grep -qvE '^(docs/|README\.md$)' <<< "$files"; then
+              code=false
+            fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   backend:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
     runs-on: [self-hosted, linux, ARM64]
 
     services:
@@ -47,18 +75,26 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: pip
-          cache-dependency-path: |
-            src/backend/requirements.txt
-            src/backend/requirements-dev.txt
 
-      - name: Create a fresh venv
+      # shared by every branch on the runner: a job that pip installs into it affects later runs
+      - name: Set up the venv
         run: |
-          python -m venv "$RUNNER_TEMP/venv"
-          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
-
-      - name: Install dependencies
-        run: pip install -r requirements-dev.txt
+          cache="$HOME/.cache/hunt-ci"
+          key="$(uname -sm | tr ' ' -)-py$(python -c 'import platform; print(platform.python_version())')-$(cat requirements.txt requirements-dev.txt | sha256sum | cut -c1-16)"
+          venv="$cache/venv-$key"
+          mkdir -p "$cache"
+          (
+            flock 9
+            if [ ! -f "$venv/.complete" ] || ! "$venv/bin/python" -c "import sys"; then
+              rm -rf "$venv"
+              python -m venv "$venv"
+              "$venv/bin/pip" install -r requirements-dev.txt
+              touch "$venv/.complete"
+              find "$cache" -maxdepth 1 -name 'venv-*' -mtime +7 -exec rm -rf {} +
+            fi
+            touch "$venv"
+          ) 9>"$cache/lock"
+          echo "$venv/bin" >> "$GITHUB_PATH"
 
       - name: Ruff lint
         run: ruff check . ../../tests ../../utils
@@ -85,8 +121,9 @@ jobs:
       - name: Migrations can be undone and redone
         run: alembic downgrade base && alembic upgrade head
 
+      # fixed at 2: the runner VM is shared by parallel jobs, so -n auto would oversubscribe it
       - name: Run tests with coverage
-        run: pytest --cov=app --cov-report=term-missing
+        run: pytest -n 2 --cov=app --cov-report=term-missing
 
   stacked-pr:
     # A stacked PR (its base is another PR's branch) is updated with rebase, never a merge.
