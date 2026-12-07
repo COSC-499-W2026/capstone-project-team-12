@@ -13,7 +13,8 @@ slots, outside any transaction (`ocr_queue`); `ocr_busy` is the queue's 503, whi
 uses for a result that came too late.
 
 `delete_user_photos` (`purge`): deleting (anonymising) an account deletes the student's photos
-and what was read from them, for `accounts.anonymise`.
+and what was read from them, for `accounts.anonymise`. `purge_old_photos` and
+`clear_old_responses` (`purge`) are the purge-media job's batches, for `cli`.
 """
 
 from app.verification.attempts import (
@@ -27,7 +28,7 @@ from app.verification.attempts import (
 from app.verification.images import PreparedPhoto, prepare_photo, read_photo
 from app.verification.matching import Decision, SignReading
 from app.verification.ocr_queue import PhotoTicket, admit_photo, ocr_busy
-from app.verification.purge import delete_user_photos
+from app.verification.purge import clear_old_responses, delete_user_photos, purge_old_photos
 
 __all__ = [
     "Decision",
@@ -36,11 +37,13 @@ __all__ = [
     "PreparedPhoto",
     "SignReading",
     "admit_photo",
+    "clear_old_responses",
     "delete_user_photos",
     "discard",
     "find_replay",
     "ocr_busy",
     "prepare_photo",
+    "purge_old_photos",
     "read_photo",
     "record_result",
     "reserve_attempt",

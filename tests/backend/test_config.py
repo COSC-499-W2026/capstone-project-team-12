@@ -100,6 +100,12 @@ def test_photo_processing_timeout_leaves_time_to_read_a_photo(
             Settings(_env_file=None)
 
 
+def test_photo_retention_defaults_to_90_days(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert Settings(_env_file=None).photo_retention_days == 90
+    monkeypatch.setenv("PHOTO_RETENTION_DAYS", "30")
+    assert Settings(_env_file=None).photo_retention_days == 30
+
+
 @pytest.mark.parametrize(
     "variable",
     [
@@ -113,6 +119,7 @@ def test_photo_processing_timeout_leaves_time_to_read_a_photo(
         "MAX_IMPORT_ZIP_MB",
         "MAX_REQUEST_BODY_MB",
         "PHOTO_PROCESSING_TIMEOUT_SECONDS",
+        "PHOTO_RETENTION_DAYS",
     ],
 )
 def test_positive_limits_must_be_positive(monkeypatch: pytest.MonkeyPatch, variable: str) -> None:

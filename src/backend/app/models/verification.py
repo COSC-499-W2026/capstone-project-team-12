@@ -93,8 +93,9 @@ class PhotoAttempt(Base):
     )
     result: Mapped[str | None]
     # full API response, replayed for a repeated Idempotency-Key; cleared 24 h after the location
-    # finishes, so a done row may have none
-    response_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # finishes, so a done row may have none. None is stored as SQL NULL, not JSON null, so
+    # "response_json IS NULL" finds every cleared row
+    response_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     processing_ms: Mapped[int | None]
     idempotency_key: Mapped[str | None]
     # 64-bit perceptual hash for the similar-photo flag, stored signed; cleared with the photo
