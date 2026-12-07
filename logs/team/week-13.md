@@ -4,15 +4,15 @@ Authors: Mia Kuang
 
 ## Goal
 
-This week, we decided to focus on merging the PRs left open in week 12, with the goal of a complete, tested backend for the M1 submission on Dec 6. That meant Basic games in one building (#433, #434), the #348 follow-ups, `require_player` on game routes (#450), the A10 OCR queue and the A18 difficulty tests. We also planned to delete sign photos for privacy (A21, #94), test security (#18) and update the diagrams (#37).
+This week, we decided to focus on merging the PRs left open in week 12, with the goal of a complete, tested backend for the M1 submission on Dec 6. That meant Basic games in one building (#433, #434), the #348 follow-ups, `require_player` on game routes (#450), the A10 OCR queue and the A18 difficulty tests. We also planned to delete sign photos for privacy (A21, #94), test security (#18) and update the diagrams (#37). Finally, we prepared the M1 presentation and its live demo (#36).
 
 ## Work distribution
 
 Only PRs merged into `origin/main` between Nov 30 and Dec 6 count as merged. Sizes are each PR's diff. Details are in each person's individual log.
 
-- **Mia** focused on the open game PRs from week 12, the security tests (#18), the CI rule checks (#526) and the diagrams in the README (#37).
+- **Mia** focused on the open game PRs from week 12, the security tests (#18), the CI rule checks (#526), the diagrams in the README (#37) and the presentation demo (#36). Mia also made the first version of the slides.
   - *Merged:* 10 PRs, 55 files, +1,522/-257: #474, #475, #477, #509, #480, #538, #559, #570, #568 and #572. See `logs/MiaKuang/week-13.md`.
-  - *Not merged yet:* the admin photo rate limit (#565, issue #515).
+  - *Not merged yet:* the admin photo rate limit (#565, issue #515). The presentation demo page on `demo/presentation` (13 commits this week) stays off main by design. It added demo seed data, a profile page, the reset-password and email-link pages, clue play counts, and Advancing games with shuffle. Its demo plan was rewritten.
 - **Eddy** focused on the OCR queue (A10), the difficulty tests (A18), deleting sign photos (A21, #94) and the audio reports table (A29).
   - *Merged:* 11 PRs, 56 files, +3,105/-706: #493, #494, #495, #496, #497, #537, #498, #499, #541, #563 and #567. See `logs/EddyTian/week-13.md`.
   - *Not merged yet:* none.
@@ -29,7 +29,7 @@ We considered two other workload distributions (AI-suggested). First, Mia could 
 
 Based on the merged PRs on main, we met most of the goal. 24 PRs merged: 11 by Eddy, 10 by Mia and 3 by Kaedyn (observed: main log).
 
-- **Met:** every game PR listed as open in week 12 is merged. A Basic game now stays in one building (#474, #475). The OCR queue reads at most 2 photos at once and answers OCR_BUSY when 10 wait (#495, #496, #537). Deleting an account deletes the student's photos, and a daily job purges photos after 90 days (#541, #563). The #18 tests check every route against the spec's Authorization table (#559). `utils/dep_graph.py --check` passes with all 24 merged (observed: dep_graph --check).
+- **Met:** every game PR listed as open in week 12 is merged. A Basic game now stays in one building (#474, #475). The OCR queue reads at most 2 photos at once and answers OCR_BUSY when 10 wait (#495, #496, #537). Deleting an account deletes the student's photos, and a daily job purges photos after 90 days (#541, #563). The #18 tests check every route against the spec's Authorization table (#559). For the presentation, the slides were finished and rehearsed with timing, and the live demo was tested with a backup recording (#36, closed Dec 4). `utils/dep_graph.py --check` passes with all 24 merged (observed: dep_graph --check).
 - **Not met:** none of Fabiha's 12 PRs merged. Mia's admin photo rate limit (#565) is still open.
 - **Challenges:** we merged late again. Most merges landed on Dec 3 and Dec 6. Fabiha's PRs were stacked eight deep, so a change request on a lower PR held up the ones above it.
 - **Plan for next week:** merge the open PRs early in the week, lowest in each stack first.
