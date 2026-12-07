@@ -19,8 +19,9 @@ Rules:
   5. Every module belongs to a component, core or entry (add new shared modules to CORE).
   6. No cycles between modules of one group (a cycle across groups already breaks rules 1-4).
   7. A component's own modules don't import its interface (the interface imports them).
-  8. Components and shared code don't call db.commit() or db.rollback(); the entry layer
-     commits (app.services.email_sender is a job that commits per email). Savepoints may.
+  8. Components and shared code don't commit or roll back the session (checked only on a session
+     named db); the entry layer commits (app.services.email_sender is a job that commits per
+     email). Savepoints may.
 """
 
 from __future__ import annotations
@@ -86,7 +87,7 @@ def imports_of(path: Path, module: str) -> set[str]:
 
 
 def transactions_of(path: Path) -> list[tuple[int, str]]:
-    """Return the line and name of each db.commit() or db.rollback() call in one file."""
+    """Return the line and name of each commit() or rollback() on a session named db in one file."""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     calls = [
         (node.lineno, node.func.attr)
