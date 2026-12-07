@@ -87,3 +87,30 @@ jobs:
 
       - name: Run tests with coverage
         run: pytest --cov=app --cov-report=term-missing
+
+  stacked-pr:
+    # A stacked PR (its base is another PR's branch) is updated with rebase, never a merge.
+    # Log PRs (base weekly-logs) are not stacked PRs.
+    if: >-
+      github.event_name == 'pull_request'
+      && github.base_ref != 'main'
+      && github.base_ref != 'weekly-logs'
+    runs-on: [self-hosted, linux, ARM64]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: No merge commits
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # ^origin/main skips merges that reached main through a parent PR already merged
+          merges=$(git log --merges --format='%h %s' "origin/$BASE..$HEAD_SHA" ^origin/main)
+          if [ -n "$merges" ]; then
+            echo "This stacked PR has merge commits. Rebase onto origin/$BASE instead:"
+            echo "$merges"
+            exit 1
+          fi
