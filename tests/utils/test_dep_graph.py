@@ -107,6 +107,34 @@ def test_rule6_cycle_between_modules_of_one_component(tmp_path: Path) -> None:
     ]
 
 
+def test_rule6_ignores_imports_under_type_checking(tmp_path: Path) -> None:
+    files = {
+        "game/start.py": "import app.game.status",
+        "game/status.py": "if TYPE_CHECKING:\n    import app.game.start",
+    }
+    app_dir = make_app(tmp_path, files)
+    modules, edges = dep_graph.collect(app_dir)
+    runtime_edges = dep_graph.collect(app_dir, runtime_only=True)[1]
+    assert dep_graph.check(modules, edges, runtime_edges) == []
+    # the cycle is there when every import counts
+    assert dep_graph.check(modules, edges) == [
+        "rule 6: module cycle app.game.start -> app.game.status -> app.game.start"
+    ]
+
+
+def test_rule6_counts_imports_inside_functions(tmp_path: Path) -> None:
+    files = {
+        "game/start.py": "import app.game.status",
+        "game/status.py": "def f():\n    import app.game.start",
+    }
+    app_dir = make_app(tmp_path, files)
+    modules, edges = dep_graph.collect(app_dir)
+    runtime_edges = dep_graph.collect(app_dir, runtime_only=True)[1]
+    assert dep_graph.check(modules, edges, runtime_edges) == [
+        "rule 6: module cycle app.game.start -> app.game.status -> app.game.start"
+    ]
+
+
 def test_rule7_component_module_imports_its_own_interface(tmp_path: Path) -> None:
     files = {"game/interface.py": "", "game/service.py": "from app.game.interface import f"}
     assert problems_of(tmp_path, files) == [
@@ -121,6 +149,22 @@ def test_rule8_component_or_shared_code_commits(tmp_path: Path, path: str) -> No
     assert dep_graph.transaction_problems(app_dir) == [
         f"rule 8: {module} calls db.commit() on line 2; the route commits",
         f"rule 8: {module} calls db.rollback() on line 3; the route commits",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "call"),
+    [
+        ("session.commit()", "session.commit"),
+        ("self.db.commit()", "self.db.commit"),
+        ("db_session.rollback()", "db_session.rollback"),
+        ("with db.begin():\n    pass", "db.begin"),
+    ],
+)
+def test_rule8_catches_session_names_and_begin(tmp_path: Path, source: str, call: str) -> None:
+    app_dir = make_app(tmp_path, {"game/service.py": source})
+    assert dep_graph.transaction_problems(app_dir) == [
+        f"rule 8: app.game.service calls {call}() on line 1; the route commits"
     ]
 
 
