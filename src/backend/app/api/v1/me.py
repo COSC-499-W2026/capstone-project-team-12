@@ -9,20 +9,18 @@ from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 
-from app.accounts.email_links import cancel_waiting_reset_mail
 from app.accounts.interface import (
     UNSET,
     ProfileClasses,
+    change_password,
     change_profile,
     get_current_user,
     get_profile_classes,
     require_player,
-    revoke_all_refresh_tokens,
+    set_refresh_cookie,
 )
-from app.accounts.password import hash_password, validate_password_security, verified_password_hash
-from app.accounts.tokens import create_refresh_token, set_refresh_cookie
 from app.api.pagination import Page, PageParams, page_params
-from app.api.v1.email_links import StatusResponse
+from app.api.v1.schemas import StatusResponse
 from app.db import get_db
 from app.engagement.interface import (
     get_engagement_overview,
@@ -30,20 +28,17 @@ from app.engagement.interface import (
     list_unlocked_achievements,
     validate_code_and_enrol,
 )
-from app.errors import AppError, ErrorCode, error_responses
+from app.errors import error_responses
 from app.game.interface import leave_class_and_end_games, list_history
 from app.models.accounts import User
 from app.models.enums import (
     DailyChallengeType,
     Difficulty,
-    EmailKind,
     Language,
     SessionEndReason,
     SessionState,
     UserRole,
 )
-from app.services.email import EmailService
-from app.services.locks import lock_user
 
 me_router = APIRouter(prefix="/me", tags=["me"])
 me_classes_router = APIRouter(prefix="/me/classes", tags=["classes"])
@@ -174,33 +169,14 @@ def update_profile(
     ),
     responses=error_responses(HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN),
 )
-def change_password(
+def post_change_password(
     request: ChangePasswordRequest,
     response: Response,
     user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> StatusResponse:
     """Replace the password, then sign out every session but this one."""
-    verified = verified_password_hash(user.email, request.current_password, db)
-    if verified is None:
-        raise AppError(ErrorCode.INVALID_CREDENTIALS)
-    validate_password_security(request.new_password)
-    if request.new_password == request.current_password:
-        raise AppError(
-            ErrorCode.VALIDATION_ERROR,
-            "The new password must be different from your current password.",
-        )
-    password_hash = hash_password(request.new_password)  # slow (bcrypt), so before the lock
-    lock_user(user.id, db)  # reloads user; email_tokens are only touched with the user locked
-    if user.password_hash != verified:  # changed by another request while bcrypt ran unlocked
-        raise AppError(ErrorCode.INVALID_CREDENTIALS)
-    user.password_hash = password_hash
-    # a link sent before this change could otherwise overwrite the new password
-    cancel_waiting_reset_mail(user.id, db)
-    EmailService.invalidate_user_tokens(user.id, EmailKind.RESET_PASSWORD, db)
-    EmailService.invalidate_user_tokens(user.id, EmailKind.SET_PASSWORD, db)
-    revoke_all_refresh_tokens(user.id, db)
-    refresh_token, _ = create_refresh_token(user.id, db)
+    refresh_token = change_password(user, request.current_password, request.new_password, db)
     db.commit()  # one transaction, so nothing is saved unless all of it is
     set_refresh_cookie(response, refresh_token)
     return StatusResponse()

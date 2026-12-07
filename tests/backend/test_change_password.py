@@ -2,15 +2,19 @@
 
 from collections.abc import Callable
 from http import HTTPStatus
-from typing import Any
+from typing import Annotated, Any
 
 import pytest
+from fastapi import Depends
 from fastapi.testclient import TestClient
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.accounts.interface import get_current_user, oauth2_scheme
 from app.accounts.password import hash_password
+from app.db import get_db
 from app.errors import ErrorCode
-from app.models.accounts import User
+from app.models.accounts import RefreshToken, User
 from app.models.enums import EmailKind, EmailStatus
 from app.services.email import EmailService
 
@@ -66,11 +70,12 @@ def assert_nothing_changed(client: TestClient, user: User, refresh_token: str) -
 
 
 def test_the_new_password_replaces_the_old_one(
-    client: TestClient, change: Callable[..., Any], user: User
+    client: TestClient, change: Callable[..., Any], user: User, transaction_calls: list[str]
 ) -> None:
     response = change(user)
 
     assert (response.status_code, response.json()) == (HTTPStatus.OK, {"status": "ok"})
+    assert transaction_calls.count("commit") == 1
     assert login(client, user, NEW).status_code == HTTPStatus.OK
     assert_error(login(client, user, OLD), HTTPStatus.UNAUTHORIZED, ErrorCode.INVALID_CREDENTIALS)
 
@@ -147,21 +152,44 @@ def test_the_same_wrong_password_twice_is_a_wrong_password(
     assert_error(response, HTTPStatus.UNAUTHORIZED, ErrorCode.INVALID_CREDENTIALS)
 
 
-def test_a_password_check_that_finds_no_account_is_refused(
-    client: TestClient,
-    db: Session,
-    change: Callable[..., Any],
-    monkeypatch: pytest.MonkeyPatch,
-    user: User,
+def test_an_email_corrected_during_the_request_doesnt_refuse_the_password(
+    client: TestClient, change: Callable[..., Any], user: User, transaction_calls: list[str]
 ) -> None:
-    session = login(client, user, OLD).cookies["refresh_token"]
-    monkeypatch.setattr("app.api.v1.me.verified_password_hash", lambda *_: None)
+    """An admin corrects the email after the request has read the user: the current password is
+    still checked against this account, not looked up by the old address."""
 
-    response = change(user)
+    def read_then_corrected(
+        token: Annotated[str, Depends(oauth2_scheme)],
+        session: Annotated[Session, Depends(get_db)],
+    ) -> User:
+        found = get_current_user(token, session)
+        corrected = update(User).where(User.id == found.id).values(email="fixed@example.com")
+        session.execute(corrected.execution_options(synchronize_session=False))
+        return found
 
-    assert_error(response, HTTPStatus.UNAUTHORIZED, ErrorCode.INVALID_CREDENTIALS)
-    monkeypatch.undo()
-    assert_nothing_changed(client, user, session)
+    client.app.dependency_overrides[get_current_user] = read_then_corrected
+
+    assert change(user).status_code == HTTPStatus.OK
+    assert transaction_calls.count("commit") == 1
+
+
+def test_an_account_deactivated_during_the_request_gets_no_new_session(
+    db: Session, change: Callable[..., Any], monkeypatch: pytest.MonkeyPatch, user: User
+) -> None:
+    """An admin deactivates the account while the new password is hashed, before the lock."""
+    old_hash = user.password_hash
+
+    def hash_then_deactivated(password: str) -> str:
+        deactivate = update(User).where(User.id == user.id).values(is_active=False)
+        db.execute(deactivate.execution_options(synchronize_session=False))
+        return hash_password(password)
+
+    monkeypatch.setattr("app.accounts.email_links.hash_password", hash_then_deactivated)
+
+    assert_error(change(user), HTTPStatus.FORBIDDEN, ErrorCode.ACCOUNT_DISABLED)
+    db.refresh(user)
+    assert user.password_hash == old_hash
+    assert db.scalar(select(RefreshToken).where(RefreshToken.user_id == user.id)) is None
 
 
 def test_the_current_password_cant_be_the_new_one(
