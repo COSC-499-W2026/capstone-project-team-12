@@ -99,6 +99,22 @@ class AudioSourceType(StrEnum):
     AI_GENERATED = "ai_generated"  # TTS when the location is drawn (Future Work, spec AudioService)
 
 
+class AudioReportReason(StrEnum):
+    """Why a student reported a clue recording or a feedback phrase (spec, D4 audio_reports)."""
+
+    CANNOT_HEAR = "cannot_hear"
+    WRONG_CONTENT = "wrong_content"
+    DOES_NOT_PLAY = "does_not_play"
+    OTHER = "other"
+
+
+class AudioReportStatus(StrEnum):
+    """Whether a content manager has dealt with an audio problem report yet."""
+
+    OPEN = "open"
+    RESOLVED = "resolved"  # the audio was replaced or checked
+
+
 class UserRole(StrEnum):
     STUDENT = "student"
     STAFF = "staff"  # teachers; a TA is a class_staff row, not a role

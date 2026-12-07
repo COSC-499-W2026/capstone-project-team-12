@@ -7,8 +7,9 @@ import hashlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from http import HTTPStatus
+from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from conftest import audit_entries
@@ -16,8 +17,8 @@ from fastapi.testclient import TestClient
 from httpx2 import Response
 from sqlalchemy import Engine, delete, func, select
 from sqlalchemy.orm import Session
+from verification_fixtures import MakeAttempt
 
-from app.accounts import anonymise as anonymise_module
 from app.accounts.interface import anonymise_user
 from app.accounts.tokens import create_refresh_token
 from app.engagement.interface import create_class
@@ -60,10 +61,9 @@ def test_a_student_is_anonymised_and_keeps_their_results(
     make_game_session: Callable[..., GameSession],
     make_session_location: Callable[..., SessionLocation],
     delete_user: Callable[..., Response],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Proposal Test Case 1 (deletion part): the email and username are replaced, the photos
-    # deleted and the pending TA invitation cancelled
+    # Proposal Test Case 1 (deletion part): the email and username are replaced and the pending
+    # TA invitation cancelled (the photos are in the next test)
     now = datetime.now(UTC)
     student = make_user(
         password_hash="hash",
@@ -94,10 +94,6 @@ def test_a_student_is_anonymised_and_keeps_their_results(
         )
         for user in (student, other)
     )
-    deleted_photos: list[UUID] = []
-    monkeypatch.setattr(
-        anonymise_module, "delete_user_photos", lambda user_id, _: deleted_photos.append(user_id)
-    )
 
     response = delete_user(admin, student.id, student.username)
 
@@ -125,13 +121,35 @@ def test_a_student_is_anonymised_and_keeps_their_results(
     assert (row.last_lat, row.last_lng, row.last_distance_m, row.last_ping_at) == (None,) * 4
     assert (row.status, row.points_awarded) == (LocationStatus.COMPLETED, 100)
     assert (other_row.last_lat, other_row.last_lng) == (PLAYED["last_lat"], PLAYED["last_lng"])
-    assert deleted_photos == [student.id]
     [entry] = audit_entries(db, admin)
     assert (entry.action, entry.target_user_id, entry.details) == (
         AuditAction.DELETE_USER,
         student.id,
         {"role": "student"},
     )
+
+
+def test_deleting_a_student_deletes_their_photos(
+    db: Session,
+    admin: User,
+    make_user: Callable[..., User],
+    make_game_session: Callable[..., GameSession],
+    make_session_location: Callable[..., SessionLocation],
+    stored_photo: MakeAttempt,
+    stored_media_dir: Path,
+    delete_user: Callable[..., Response],
+) -> None:
+    # Proposal Test Case 1 (photo part): the route runs the real photo deletion; what it clears
+    # and keeps is tested in test_photo_purge.py
+    student = make_user()
+    photo = stored_photo(make_session_location(make_game_session(student), 1))
+
+    response = delete_user(admin, student.id, student.username)
+
+    assert response.status_code == HTTPStatus.NO_CONTENT, response.text
+    db.refresh(photo)
+    assert photo.photo_path is None
+    assert list(stored_media_dir.iterdir()) == []
 
 
 def test_an_owner_of_an_active_class_is_refused_until_it_is_transferred_or_archived(
@@ -273,7 +291,7 @@ def test_anonymise_user_does_not_commit(
 ) -> None:
     target = make_user()
 
-    # the photo deletion is a no-op, so it isn't replaced
+    # the real photo deletion runs too (the account has no photos, so no file is touched)
     anonymise_user(admin.id, target.id, target.username, db)
 
     assert "commit" not in transaction_calls

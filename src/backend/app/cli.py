@@ -3,13 +3,17 @@ create-admin command, run by hand once at setup.
 
 python -m app.cli send-emails
 python -m app.cli expire-sessions
+python -m app.cli purge-media
 python -m app.cli create-admin --email admin@example.com --username admin
 """
 
 import argparse
 import logging
 import sys
+from collections.abc import Callable
 from getpass import getpass
+
+from sqlalchemy.orm import Session
 
 from app.accounts.interface import AdminExistsError, create_first_admin
 from app.config import get_settings
@@ -18,11 +22,14 @@ from app.errors import AppError
 from app.game.interface import expire_idle_sessions
 from app.services.email_sender import SendReport, send_due_emails
 from app.services.smtp_mailer import SmtpMailer
+from app.verification.interface import clear_old_responses, purge_old_photos
 
 logger = logging.getLogger("app.cli")
 
 # games expired per transaction, so one run never holds thousands of row locks
 EXPIRE_BATCH_SIZE = 500
+# photo attempts cleared per transaction, for the same reason
+PURGE_BATCH_SIZE = 500
 
 
 def send_emails() -> int:
@@ -57,6 +64,28 @@ def expire_sessions() -> int:
     return 0
 
 
+def purge_media() -> int:
+    """Delete photos past their retention time, then clear the responses kept 24 h after their
+    location finished. It runs daily, and right after any restore of a backup (spec, Backups)."""
+    with SessionLocal() as db:
+        photos = _in_batches(purge_old_photos, db)
+        responses = _in_batches(clear_old_responses, db)
+    logger.info("purge-media: photos deleted %d, responses cleared %d", photos, responses)
+    return 0
+
+
+def _in_batches(purge: Callable[[int, Session], int], db: Session) -> int:
+    """Run `purge` one committed batch at a time and return how many rows it cleared in all."""
+    total = 0
+    while True:
+        count = purge(PURGE_BATCH_SIZE, db)
+        db.commit()
+        total += count
+        # a short batch means nothing else was due, or the rest is locked until the next run
+        if count < PURGE_BATCH_SIZE:
+            return total
+
+
 def create_admin(email: str, username: str) -> int:
     """Create the first admin account. The password is asked for twice at a hidden prompt, never
     taken as an argument, so it stays out of the shell history and the process list."""
@@ -76,7 +105,11 @@ def create_admin(email: str, username: str) -> int:
 
 
 # the scheduled jobs; each one takes no arguments
-COMMANDS = {"send-emails": send_emails, "expire-sessions": expire_sessions}
+COMMANDS = {
+    "send-emails": send_emails,
+    "expire-sessions": expire_sessions,
+    "purge-media": purge_media,
+}
 
 
 def main(argv: list[str] | None = None) -> int:

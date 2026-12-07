@@ -17,6 +17,7 @@ from app.accounts.interface import (
     set_password,
     verify_email,
 )
+from app.api.v1.schemas import StatusResponse
 from app.db import get_db
 from app.errors import error_responses
 
@@ -46,10 +47,6 @@ class EmailRequest(BaseModel):
         if not email_is_valid(value):
             raise ValueError("not a valid email address")
         return value
-
-
-class StatusResponse(BaseModel):
-    status: str = "ok"
 
 
 @email_links_router.post(

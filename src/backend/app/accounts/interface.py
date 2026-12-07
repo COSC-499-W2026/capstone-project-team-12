@@ -22,6 +22,7 @@ from app.accounts.class_staff import (
     transfer_class,
 )
 from app.accounts.email_links import (
+    change_password,
     request_password_reset,
     request_verification_email,
     reset_password,
@@ -29,7 +30,13 @@ from app.accounts.email_links import (
     verify_email,
 )
 from app.accounts.export import UserExport, export_user
-from app.accounts.profile import get_profile_classes
+from app.accounts.profile import (
+    UNSET,
+    ProfileClasses,
+    Unset,
+    change_profile,
+    get_profile_classes,
+)
 from app.accounts.register import AdminExistsError, create_first_admin, email_is_valid
 from app.accounts.staff import (
     create_teacher,
@@ -39,7 +46,7 @@ from app.accounts.staff import (
     set_staff_active,
     update_user,
 )
-from app.accounts.tokens import revoke_refresh_tokens
+from app.accounts.tokens import set_refresh_cookie
 from app.config import get_settings
 from app.db import get_db
 from app.engagement.interface import require_active_enrolment
@@ -65,6 +72,10 @@ __all__ = [
     "find_accounts",
     "send_reset_link",
     "get_profile_classes",
+    "change_profile",
+    "UNSET",
+    "Unset",
+    "ProfileClasses",
     "invite_assistant",
     "remove_assistant",
     "transfer_class",
@@ -80,6 +91,8 @@ __all__ = [
     "request_password_reset",
     "reset_password",
     "set_password",
+    "change_password",
+    "set_refresh_cookie",
     "email_is_valid",
     "create_first_admin",
     "AdminExistsError",
@@ -196,14 +209,3 @@ def can_manage_content(user: Annotated[User, Depends(get_current_user)]) -> None
             ErrorCode.FORBIDDEN_ROLE,
             "You do not have the required permissions to perform this action.",
         )
-
-
-def revoke_all_refresh_tokens(user_id: UUID, db: Session) -> None:
-    """Revoke every refresh token of the user. Doesn't commit.
-
-    Lock the user row first (FOR NO KEY UPDATE, as a password reset does), in the same
-    transaction. Without it, a token that a refresh or login is creating at the same time is
-    missed; and a refresh locks the user before its token, so locking the tokens first could
-    deadlock with it.
-    """
-    revoke_refresh_tokens(user_id, db)

@@ -1,6 +1,7 @@
 """The student's current class and Practice language (A15, spec Student Profile)."""
 
 from dataclasses import dataclass
+from enum import Enum, auto
 from uuid import UUID
 
 from sqlalchemy.orm import Session, object_session
@@ -10,6 +11,15 @@ from app.game.interface import refuse_if_game_open
 from app.models.accounts import User
 from app.models.enums import Language
 from app.services.locks import lock_user
+
+
+class Unset(Enum):
+    """Marker for a class that was not sent (None switches to Practice)."""
+
+    UNSET = auto()
+
+
+UNSET = Unset.UNSET
 
 
 def current_class_id(user: User, db: Session, active: list[UUID] | None = None) -> UUID | None:
@@ -58,6 +68,7 @@ def select_class(user: User, class_id: UUID | None, db: Session) -> None:
     judged after the lock, so a change another request just committed isn't missed. The student
     must be loaded with this same db, which is how the lock reloads the values compared here and
     saves the change. Flushes, doesn't commit.
+    Routes call change_profile, which calls this.
     """
     _lock(user, db)
     if class_id != current_class_id(user, db):
@@ -75,6 +86,7 @@ def set_practice_language(user: User, language: Language, db: Session) -> None:
     Raises 409 SESSION_ALREADY_OPEN while the student has an open game, unless the language is
     already the one set. The student must be loaded with this same db (see select_class). Flushes,
     doesn't commit.
+    Routes call change_profile, which calls this.
     """
     _lock(user, db)
     if language == user.preferred_language:
@@ -82,6 +94,26 @@ def set_practice_language(user: User, language: Language, db: Session) -> None:
     refuse_if_game_open(user.id, db)
     user.preferred_language = language
     db.flush()
+
+
+def change_profile(
+    user: User,
+    db: Session,
+    *,
+    class_id: UUID | None | Unset = UNSET,
+    preferred_language: Language | None = None,
+) -> ProfileClasses:
+    """Apply class then Practice language, then return get_profile_classes. Doesn't commit.
+
+    A class_id of None switches to Practice; omit it (UNSET) to leave the class as it is.
+    preferred_language is applied only when set. Routes call this; they commit once.
+    The student must be loaded with this same db (see select_class).
+    """
+    if not isinstance(class_id, Unset):
+        select_class(user, class_id, db)
+    if preferred_language is not None:
+        set_practice_language(user, preferred_language, db)
+    return get_profile_classes(user, db)
 
 
 def _lock(user: User, db: Session) -> None:

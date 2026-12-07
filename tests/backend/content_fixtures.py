@@ -7,6 +7,7 @@ or shuffles a game asks `playable_location_ids` for the language and difficulty 
 when it doesn't use the IDs, so that there is content to draw. A test that needs a deactivated
 location asks `deactivated_location_id` for one instead of making up an id.
 A draw test that needs locations in chosen buildings fakes them with `only_eligible`.
+`make_audio_report` adds a student's audio problem report (A29).
 
 The fixtures make real rows. The first time a test asks for playable locations they make 30
 active ones, 67 m apart, shared by every language and difficulty; each language and difficulty
@@ -19,7 +20,7 @@ from collections.abc import Callable, Iterable, Iterator
 from collections.abc import Set as AbstractSet
 from contextlib import AbstractContextManager, contextmanager
 from itertools import count
-from typing import NamedTuple
+from typing import Any, NamedTuple
 from uuid import UUID, uuid4
 
 import pytest
@@ -29,9 +30,10 @@ from sqlalchemy.orm import Session
 
 from app.content import interface as content
 from app.content.clue_audio import UPLOAD_PROVIDER
-from app.models.content import AudioAsset, Clue, FeedbackAudio, Location
-from app.models.enums import Difficulty, FeedbackCode, Language
-from app.models.game import GameSession
+from app.engagement.interface import app_calendar_date
+from app.models.content import AudioAsset, AudioReport, Clue, FeedbackAudio, Location
+from app.models.enums import AudioReportReason, Difficulty, FeedbackCode, Language
+from app.models.game import GameSession, SessionLocation
 from app.services.audio import get_audio_service
 
 # the size of the spec's campus set
@@ -356,3 +358,34 @@ def committed_snapshot_ids(committed_content: _Content) -> Callable[[UUID], Snap
 def committed_deactivated_location_id(committed_content: _Content) -> Callable[[], UUID]:
     """deactivated_location_id for rows committed in their own sessions."""
     return committed_content.deactivated
+
+
+@pytest.fixture
+def make_audio_report(
+    db: Session,
+    make_game_session: Callable[..., GameSession],
+    make_session_location: Callable[..., SessionLocation],
+) -> Callable[..., AudioReport]:
+    """make(location=None, **fields): an open `cannot_hear` report of the clue recording in the
+    snapshot of `location` (a new game's first location unless given), by the game's student,
+    in the game's language and dated today (local). For a feedback phrase, pass
+    audio_asset_id=None and a feedback_code."""
+
+    def make(location: SessionLocation | None = None, **fields: Any) -> AudioReport:
+        if location is None:
+            location = make_session_location(make_game_session(), 1)
+        game = db.get_one(GameSession, location.session_id)
+        values: dict[str, Any] = {
+            "user_id": game.student_id,
+            "session_location_id": location.id,
+            "audio_asset_id": location.audio_asset_id,
+            "language": game.target_language,
+            "reason": AudioReportReason.CANNOT_HEAR,
+            "report_date": app_calendar_date(),
+        }
+        report = AudioReport(**(values | fields))
+        db.add(report)
+        db.flush()
+        return report
+
+    return make

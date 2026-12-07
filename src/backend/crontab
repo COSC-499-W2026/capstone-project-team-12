@@ -1,5 +1,6 @@
 # Scheduled jobs run by supercronic in the scheduler container.
-# Jobs are added as they are implemented (see Technical Specification, Scheduled Jobs):
-# 0 3 * * *   python -m app.cli purge-media
+# Jobs are added as they are implemented (see Technical Specification, Scheduled Jobs).
+# Times are UTC (the container's zone): 10:00 UTC is 3 AM in Vancouver (UTC-7 all year).
 * * * * *   python -m app.cli send-emails
 */5 * * * * python -m app.cli expire-sessions
+0 10 * * *  python -m app.cli purge-media

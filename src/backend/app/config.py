@@ -12,6 +12,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 AudioServiceType = Literal["uploaded"]
 # an OCR confidence, as EasyOCR reports it
 Confidence = Annotated[float, Field(ge=0, le=1)]
+# seconds a photo's OCR is given (the spec's target for photo verification with no queue): the
+# OCR queue starts no read with less time than this left before the upload's attempt times out.
+# Proposed, not in the spec, and not a setting
+PHOTO_READ_SECONDS = 6
 
 
 class Settings(BaseSettings):
@@ -81,6 +85,8 @@ class Settings(BaseSettings):
     # a photo still being read after this long (e.g. after a restart) is an error the next time
     # its attempt is read, so the attempt is released and the upload can be retried
     photo_processing_timeout_seconds: PositiveInt = 120
+    # purge-media deletes sign photos, and what was read from them, older than this
+    photo_retention_days: PositiveInt = 90
     session_idle_expiry_hours: PositiveInt = 24
     # full batches one expire-sessions run commits before leaving the rest to the next run
     expire_sessions_max_batches: PositiveInt = 20
@@ -145,6 +151,14 @@ class Settings(BaseSettings):
         if len(self.access_token_secret_key) < 16:
             raise ValueError("ACCESS_TOKEN_SECRET_KEY must be at least 16 characters.")
         return self
+
+    @field_validator("photo_processing_timeout_seconds")
+    @classmethod
+    def _time_to_read_a_photo(cls, value: int) -> int:
+        # fail at startup: with no time left to read a photo, every upload would be OCR_BUSY
+        if value <= PHOTO_READ_SECONDS:
+            raise ValueError(f"must exceed {PHOTO_READ_SECONDS}, the seconds a photo is read in")
+        return value
 
     @model_validator(mode="after")
     def _trend_reset_after_interval(self) -> "Settings":

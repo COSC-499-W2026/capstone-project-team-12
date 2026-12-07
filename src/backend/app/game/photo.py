@@ -6,18 +6,21 @@ and its attempt record through `verification.interface`; verification never impo
 
 The spec's two transactions, with OCR between them and no lock held while it runs (A10 plan
 3.3). The route calls each step once, through `game.interface`, and commits after each phase:
-`begin_photo` (a replay, or a new attempt reserved with a place in the OCR queue),
-`read_photo_sign` (OCR in one of the queue's reading slots, outside any transaction), then
+`begin_photo` (a replay, or a new attempt reserved once verification admits the photo to its OCR
+queue), `read_photo_sign` (OCR through the photo's ticket, outside any transaction), then
 `finish_photo` (the result counted and its response stored). If anything fails after the
 reservation, the route rolls back and calls `release_photo` in a new transaction.
 
-Lock order, as everywhere: the user, then the game, then the location (then its attempt). Every
-step locks the user first, because scoring needs that lock: taking it only when finishing would
-put it after the game, the reverse of start and reset.
+Lock order, as everywhere: the user, then the game, then the location (then its attempt).
+`begin_photo` and `finish_photo` lock the user first, because scoring needs that lock: taking it
+only when finishing would put it after the game, the reverse of start and reset. They lock it
+with `lock_active_user`, because the sign-in check reads the account without a lock: an account
+deleted meanwhile (A21) has had its photos deleted, so none may be saved, counted or replayed
+after. A photo already in the OCR queue is still read, since `read_photo_sign` holds no lock and
+checks nothing; only its result is refused.
 """
 
 from collections.abc import Callable
-from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -28,31 +31,29 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
 from app.engagement.interface import EngagementResult
 from app.errors import AppError, ErrorCode
 from app.game.control import lock_game, lock_open_game, session_not_active
 from app.game.current_location import CurrentLocation, attempts_left, describe
-from app.game.progress import current_row, game_changed, move_on, wrong_stage
+from app.game.progress import current_row, game_changed, game_details, move_on, wrong_stage
 from app.game.scoring import score_finalized_location
 from app.game.summary import GameSummary, summary_of
 from app.models.enums import FeedbackCode, Language, LocationStatus, PhotoResult, SessionState
 from app.models.game import GameSession, SessionLocation
 from app.services.audio import get_audio_service
-from app.services.locks import lock_user
+from app.services.locks import lock_active_user
 from app.verification.interface import (
     Decision,
-    OcrPlace,
     PendingAttempt,
+    PhotoTicket,
     PreparedPhoto,
     SignReading,
+    admit_photo,
     discard,
     find_replay,
-    get_ocr_queue,
     ocr_busy,
     prepare_photo,
     read_photo,
-    read_sign,
     record_result,
     reserve_attempt,
     save_response,
@@ -91,12 +92,8 @@ class PhotoUpload:
     location_id: UUID
     accepted_answers: tuple[str, ...]
     photo: PreparedPhoto
-    place: OcrPlace
-    # holds the place until `read_photo_sign` gives it back
-    queue_place: ExitStack
-    # time.monotonic() when the attempt times out, a moment after the processing timeout from
-    # its created_at (counted from begin_photo, which runs after its transaction began)
-    read_by: float
+    # held until `read_photo_sign` reads the photo through it (or it is closed)
+    queue_place: PhotoTicket
 
 
 @dataclass(frozen=True)
@@ -126,10 +123,12 @@ def begin_photo(
 
     With a key, the game is locked in any state and the key is looked up before any state check
     (spec Stage 2), so an upload is replayed even after its location or game finished. A replay
-    changes nothing.
+    changes nothing. Proposed, not in the spec: once purge-media has cleared the stored response
+    (24 h after the location finished, or with the photo), the upload is refused: by the state
+    checks, or else with 409 STATE_CHANGED, since its photo was already counted.
 
     A new upload is a game action: checked as in `lock_photo_location`, then the photo is
-    re-encoded, takes a place in the OCR queue, and is saved with its attempt reserved
+    re-encoded, admitted to the OCR queue (`admit_photo`), and saved with its attempt reserved
     (`processing`). The caller has checked the key's format. Errors: those of
     `lock_photo_location`, `read_photo` (413, 415), `find_replay` and `reserve_attempt` (422,
     409); 503 OCR_BUSY (with Retry-After) if the queue is full. Flushed; doesn't commit.
@@ -140,44 +139,48 @@ def begin_photo(
     place is taken after every check and the re-encoding, so a replay or a refused file never
     gets OCR_BUSY, and before the reservation, so OCR_BUSY saves no photo and uses no attempt.
     Another photo of the location still being read (409 UPLOAD_IN_PROGRESS) is found after it,
-    so with a full queue that upload gets OCR_BUSY instead.
+    so with a full queue that upload gets OCR_BUSY instead. The place is given back by
+    `read_photo_sign`, or here if the reservation fails; if the caller never gets the upload (its
+    commit failed), it stops counting when the attempt times out.
     """
-    started = monotonic()
+    started = monotonic()  # the queue counts the attempt's timeout from here
     read = _read(photo)
+    replayed = None
     if key is not None:
-        lock_user(student_id, db)
-        lock_game(student_id, game_id, db)
+        lock_active_user(student_id, db)
+        game = lock_game(student_id, game_id, db)
         replayed = find_replay(game_id, key, _checked(read)[1], db)
-        if replayed is not None:
-            # stored with the result; only the purge job (not built yet) would clear it
-            if replayed.response_json is None:  # pragma: no cover
-                raise RuntimeError("A finished photo attempt has no stored response")
+        # purge-media clears the response 24 h after its location finished, and deleting the
+        # account clears it too (refused above): with none left, there is nothing to replay
+        if replayed is not None and replayed.response_json is not None:
             return PhotoReplay(replayed.response_json)
     location = lock_photo_location(student_id, game_id, db)
+    # a purged replay that passes the state checks was already counted: never count it again,
+    # at the location the game moved on to or at its own (where its key is still taken)
+    if replayed is not None:
+        raise AppError(
+            ErrorCode.STATE_CHANGED, "This photo was already counted", details=[game_details(game)]
+        )
     data, sha = _checked(read)
     prepared = prepare_photo(data)
-    with ExitStack() as held:
-        place = held.enter_context(get_ocr_queue().place())
+    ticket = admit_photo(started)
+    try:
         pending = reserve_attempt(location, key, sha, prepared, db)
-        queue_place = held.pop_all()  # given back by read_photo_sign
+    except BaseException:
+        ticket.close()
+        raise
     answers = tuple(location.accepted_answers_snapshot)
-    read_by = started + get_settings().photo_processing_timeout_seconds
-    return PhotoUpload(pending, location.id, answers, prepared, place, queue_place, read_by)
+    return PhotoUpload(pending, location.id, answers, prepared, ticket)
 
 
 def read_photo_sign(upload: PhotoUpload) -> SignReading:
-    """Between the phases, outside any transaction: OCR reads the photo of a new upload once one
-    of the queue's reading slots is free. The upload's queue place is given back either way.
+    """Between the phases, outside any transaction: OCR reads the photo of a new upload through
+    its ticket (`PhotoTicket.read_sign`), which gives the queue place back either way.
 
-    503 OCR_BUSY (with Retry-After) if no slot is free before the upload's attempt times out:
-    its result would be dropped then, so the photo isn't read. Time in the queue counts toward
-    the timeout. The caller then releases the attempt (`release_photo`).
+    503 OCR_BUSY (with Retry-After) if no reading slot is free in time for the result to count;
+    the photo isn't read then. The caller then releases the attempt (`release_photo`).
     """
-    with upload.queue_place:
-        return upload.place.read(
-            lambda: read_sign(upload.photo, upload.accepted_answers),
-            max(upload.read_by - monotonic(), 0),
-        )
+    return upload.queue_place.read_sign(upload.photo, upload.accepted_answers)
 
 
 def _read(photo: IO[bytes]) -> tuple[bytes, str] | AppError:
@@ -224,7 +227,9 @@ def finish_photo(
     OCR_BUSY (with Retry-After) if the run is past the timeout. The first and last are proposed
     (A10 plan Q2): the spec only says the result is dropped. Nothing is counted then, and the
     caller rolls back (except SESSION_NOT_ACTIVE) and calls `release_photo` in a new
-    transaction, which also redoes a release `record_result` made here. Flushed; doesn't commit.
+    transaction, which also redoes a release `record_result` made here. 403 ACCOUNT_DISABLED if
+    the account was deactivated or deleted while the photo was read (deleting it already released
+    the attempt). Flushed; doesn't commit.
     """
     game, row = _lock_photographed_location(student_id, game_id, upload.location_id, db)
     if row is None:
@@ -254,7 +259,7 @@ def lock_photo_location(student_id: UUID, game_id: UUID, db: Session) -> Session
     attempt fails the location). An upload is a game action: sets last_activity_at. Flushed;
     doesn't commit.
     """
-    lock_user(student_id, db)
+    lock_active_user(student_id, db)
     game = lock_open_game(student_id, game_id, db)
     if game.state == SessionState.PAUSED:
         raise session_not_active(game, "Resume the game before sending a photo")
@@ -275,7 +280,7 @@ def _lock_photographed_location(
     longer in Stage 2 (a shuffle replaced it, A9, or a result already finished it). Locks the
     user first (see the module docstring). The same lookup errors as `lock_open_game`, so a game
     that ended meanwhile is 409 SESSION_NOT_ACTIVE."""
-    lock_user(student_id, db)
+    lock_active_user(student_id, db)
     game = lock_open_game(student_id, game_id, db)
     row = db.scalar(
         select(SessionLocation)
