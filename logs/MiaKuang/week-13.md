@@ -4,7 +4,7 @@
 
 Week 13 (Nov 30 – Dec 6)
 
-**This week** I merged eight PRs. Five were the PRs left open last week: Basic games in one building (#433, #434), `require_player` on the game routes (#450) and two #348 follow-ups. The other three were new: `PATCH /me/profile` through one accounts service (#472), the security tests for #18 and the admin photo rate limit (#515). Eddy approved all eight, Fabiha seven and Kaedyn six. Three PRs are still open: the CI rule checks (#526), clue plays on a deactivated location (#500) and the README diagrams (#37).
+**This week** I merged nine PRs. Five were the PRs left open last week: Basic games in one building (#433, #434), `require_player` on the game routes (#450) and two #348 follow-ups. The other four were new: `PATCH /me/profile` through one accounts service (#472), the security tests for #18, the admin photo rate limit (#515) and clue plays on a deactivated location (#500). Eddy approved all nine, Fabiha eight and Kaedyn six. Two PRs are still open: the CI rule checks (#526) and the README diagrams (#37).
 
 | PR | What | Files | Lines | Tests | Status |
 |---|---|---|---|---|---|
@@ -16,8 +16,8 @@ Week 13 (Nov 30 – Dec 6)
 | #538 | `PATCH /me/profile` calls one accounts service (#472) | 4 | +75 / -12 | 1 | Merged Dec 4 |
 | #559 | Authorization table, game ownership and answer leak tests (#18) | 3 | +490 / -0 | 5 | Merged Dec 6 |
 | #565 | Refuse admin photo uploads before the rate limit counts them (#515) | 2 | +19 / -3 | 1 | Merged Dec 6 |
+| #570 | Refuse a clue play on a deactivated location (#500) | 3 | +44 / -10 | 0 | Merged Dec 6 |
 | #568 | CI checks for module cycles and service commits (#526) | 6 | +104 / -5 | – | Open, waiting for review |
-| #570 | Refuse a clue play on a deactivated location (#500) | 3 | +44 / -10 | – | Open, waiting for review |
 | #572 | Updated architecture diagram and DFDs in the README (#37) | 9 | +57 / -15 | – | Open, waiting for review |
 
 Tests are new test functions (a parametrized test counts once, a rewritten test doesn't). Generated files are not included.
@@ -146,9 +146,23 @@ Tests are new test functions (a parametrized test counts once, a rewritten test 
 
 **Tests:** 1 integration test in `tests/backend/test_rate_limit.py`. Negative: with the limit set to 1, an admin uploads twice and gets 403 both times, never 429. Happy path: the existing student limit test passes unchanged. The full suite passed before merge.
 
+## PR #570: Refuse a clue play on a deactivated location (#500)
+
+**Requirement:** As part of #500, a student plays the clue of the current location. If staff deactivated that location while the student was on the way, the play still counted and showed up in class analytics. Therefore, such a play now gets 409 `STATE_CHANGED`, like pings and confirm-arrival. A play after arrival still counts.
+
+**Generated code review:** When I reviewed the tests, I noticed two new tests repeated existing ones. Therefore, they became cases of the existing parametrized tests.
+
+**Code quality:** No temporary workaround. The changed function, `record_clue_play`, is 28 lines.
+
+**Teammate review:** Fabiha and Eddy found nothing blocking.
+
+**Design:** Written in `app/game/clue_plays.py`, which already refuses late plays. It asks content whether the location is active through the content interface. It is process 2.9 Record clue play, which now reads D4.
+
+**Tests:** No new test functions; two cases were added to existing tests in `tests/backend/test_clue_plays.py`. Negative: a play on a deactivated location while navigating gets 409 and writes nothing. Happy path: a play on a deactivated location after arrival still counts. The full suite passed before merge.
+
 ## Other work this week
 
-- **Spec and issues:** On Dec 6, I updated the system architecture, DFD Level 0, Level 1 and all five Level 2 diagrams. They match main once #541, #563, #567, #569 and #570 merge. The frontend is marked planned. Photos now go to the game, which calls verification. The diagrams gained daily challenges, statistics, clue plays and bulk imports. Account deletion removes a student's photos, and a daily job purges old photos (3.6 Purge old photos). A clue play now checks that its location is still active. I connected 13 arrows that weren't attached to anything. #572 puts the diagrams in the README as SVGs, with names that match the code. In the spec, I updated the difficulty levels to match main. I wrote the load test report for #18 and shared it on the team Drive. I opened 16 follow-up issues (#521–#536) for interface imports and file splits, mostly for the winter break. I also opened #539, #558 and #566.
+- **Spec and issues:** On Dec 6, I updated the system architecture, DFD Level 0, Level 1 and all five Level 2 diagrams. They match main with #541, #563, #567, #569 and #570 merged. The frontend is marked planned. Photos now go to the game, which calls verification. The diagrams gained daily challenges, statistics, clue plays and bulk imports. Account deletion removes a student's photos, and a daily job purges old photos (3.6 Purge old photos). A clue play now checks that its location is still active. I connected 13 arrows that weren't attached to anything. #572 puts the diagrams in the README as SVGs, with names that match the code. In the spec, I updated the difficulty levels to match main. I wrote the load test report for #18 and shared it on the team Drive. I opened 16 follow-up issues (#521–#536) for interface imports and file splits, mostly for the winter break. I also opened #539, #558 and #566.
 - **Reviews:** I reviewed 23 of my teammates' PRs this week: 10 from Eddy, 12 from Fabiha and 1 from Kaedyn. Rounds only count my reviews from Nov 30 to Dec 6.
 
 | PR | Author | What | Rounds this week | Outcome |
@@ -157,14 +171,14 @@ Tests are new test functions (a parametrized test counts once, a rewritten test 
 | #497 | Eddy | Photo race tests (A10) | 2 change requests, then approved | Merged |
 | #499 | Eddy | Difficulty tests (A18) | Approved | Merged |
 | #537 | Eddy | Expire unread OCR queue places (A10) | 1 change request, then approved | Merged |
-| #541, #563 | Eddy | Delete and purge sign photos (A21) | #541 2 change requests, #563 1, then both approved | Open |
-| #567 | Eddy | Audio reports table (A29) | 1 change request | Open |
+| #541, #563 | Eddy | Delete and purge sign photos (A21) | #541 2 change requests, #563 1, then both approved | Merged |
+| #567 | Eddy | Audio reports table (A29) | 1 change request, then approved | Merged |
 | #542, #543 | Fabiha | Campus Master count and enrolment status | 1 change request each | Open |
 | #544–#547 | Fabiha | Engagement modules out of `interface.py` (#479) | #544, #545 approved; #546, #547 1 change request each | Open |
 | #548–#553 | Fabiha | Class and student routes split by feature (#528, #530, #531) | Approved | Open |
-| #560 | Kaedyn | Change password in one accounts service (#456) | 1 change request, then approved | Open |
+| #560 | Kaedyn | Change password in one accounts service (#456) | 1 change request, then approved | Merged |
 
 Most of what I caught was repeated test code: copied fixtures, extra mocks and assertions other tests already make (#493, #497, #537, #541, #567). On #560, a success test couldn't show that the route commits. On #563, a second pass found a 500 error: after the 90-day purge, a retried photo at the same location broke a unique index. On #546 and #547, a 160-line docstring was out of date, so I asked to fold the two PRs and shorten it. On #560, the PR changed two race outcomes under a `refactor:` title, so I asked for `fix:`.
 - **Team log:** I wrote the week 13 team log.
 - **Presentation (M1, Dec 4):** I prepared the `demo/presentation` branch, which runs the demo page against our backend. It is a separate branch, not merged into main. This week I added 13 commits (18 files, +1036 / -277). The backend now loads demo accounts, content and a class on start. The demo page gained the profile page, the password reset and email-link pages, clue-play counts, Advancing games and shuffle. I also rewrote the demo plan with a quick start. I made the first draft of our slides.
-- **Next week:** get the three open PRs merged (#37, #500, #526). Start the winter-break refactors: routes that import only through interfaces and the file splits (#521–#536). Update four rows of the authorization test table once #569 lands.
+- **Next week:** get the two open PRs merged (#37, #526). Start the winter-break refactors: routes that import only through interfaces and the file splits (#521–#536). Update four rows of the authorization test table once #569 lands.
