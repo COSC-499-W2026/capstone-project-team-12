@@ -21,7 +21,9 @@ def problems_of(tmp_path: Path, files: dict[str, str]) -> list[str]:
 
 
 def test_real_backend_follows_the_rules() -> None:
-    assert dep_graph.check(*dep_graph.collect(dep_graph.APP_DIR)) == []
+    modules, edges = dep_graph.collect(dep_graph.APP_DIR)
+    runtime_edges = dep_graph.collect(dep_graph.APP_DIR, runtime_only=True)[1]
+    assert dep_graph.check(modules, edges, runtime_edges) == []
     assert dep_graph.transaction_problems(dep_graph.APP_DIR) == []
 
 
