@@ -4,7 +4,7 @@ Authors: Mia Kuang
 
 ## Goal
 
-This week, we decided to focus on merging the PRs left open in week 12, with the goal of a complete, tested backend for the M1 submission on Dec 6. That meant Basic games in one building (#433, #434), the #348 follow-ups, `require_player` on game routes (#450), the A10 OCR queue and the A18 difficulty tests. We also planned to delete sign photos for privacy (A21, #94), test security (#18) and update the diagrams (#37). Finally, we prepared the M1 presentation and its live demo (#36).
+This week, we decided to focus on merging the PRs left open in week 12, with the goal of a complete, tested backend for the M1 submission on Dec 6. That meant Basic games in one building (#433, #434), the #348 follow-ups, `require_player` on game routes (#450), the A10 OCR queue and the A18 difficulty tests. We also planned to delete sign photos for privacy (A21, #94), test security (#18) and update the diagrams (#37). Finally, we prepared and gave the M1 presentation with a live demo (#36).
 
 ## Work distribution
 
@@ -29,7 +29,7 @@ We considered two other workload distributions (AI-suggested). First, Mia could 
 
 Based on the merged PRs on main, we met most of the goal. 24 PRs merged: 11 by Eddy, 10 by Mia and 3 by Kaedyn (observed: main log).
 
-- **Met:** every game PR listed as open in week 12 is merged. A Basic game now stays in one building (#474, #475). The OCR queue reads at most 2 photos at once and answers OCR_BUSY when 10 wait (#495, #496, #537). Deleting an account deletes the student's photos, and a daily job purges photos after 90 days (#541, #563). The #18 tests check every route against the spec's Authorization table (#559). For the presentation, the slides were finished and rehearsed with timing, and the live demo was tested with a backup recording (#36, closed Dec 4). `utils/dep_graph.py --check` passes with all 24 merged (observed: dep_graph --check).
+- **Met:** every game PR listed as open in week 12 is merged. A Basic game now stays in one building (#474, #475). The OCR queue reads at most 2 photos at once and answers OCR_BUSY when 10 wait (#495, #496, #537). Deleting an account deletes the student's photos, and a daily job purges photos after 90 days (#541, #563). The #18 tests check every route against the spec's Authorization table (#559). We gave the M1 presentation this week. Before it, we rehearsed the slides with timing and tested the live demo with a backup recording (observed: #36 checklist, closed Dec 4). `utils/dep_graph.py --check` passes with all 24 merged (observed: dep_graph --check).
 - **Not met:** none of Fabiha's 12 PRs merged. Mia's admin photo rate limit (#565) is still open.
 - **Challenges:** we merged late again. Most merges landed on Dec 3 and Dec 6. Fabiha's PRs were stacked eight deep, so a change request on a lower PR held up the ones above it.
 - **Plan for next week:** merge the open PRs early in the week, lowest in each stack first.
