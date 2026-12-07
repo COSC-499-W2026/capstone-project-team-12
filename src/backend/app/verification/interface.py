@@ -12,13 +12,9 @@ expects locked); `admit_photo` gives the upload a place in the process's OCR que
 slots, outside any transaction (`ocr_queue`); `ocr_busy` is the queue's 503, which game also
 uses for a result that came too late.
 
-delete_user_photos: deleting (anonymising) an account deletes the user's photos with the same
-deletion the purge-media job uses for old photos. Not implemented yet; see the function.
+`delete_user_photos` (`purge`): deleting (anonymising) an account deletes the student's photos
+and what was read from them, for `accounts.anonymise`.
 """
-
-from uuid import UUID
-
-from sqlalchemy.orm import Session
 
 from app.verification.attempts import (
     PendingAttempt,
@@ -31,6 +27,7 @@ from app.verification.attempts import (
 from app.verification.images import PreparedPhoto, prepare_photo, read_photo
 from app.verification.matching import Decision, SignReading
 from app.verification.ocr_queue import PhotoTicket, admit_photo, ocr_busy
+from app.verification.purge import delete_user_photos
 
 __all__ = [
     "Decision",
@@ -49,14 +46,3 @@ __all__ = [
     "reserve_attempt",
     "save_response",
 ]
-
-
-def delete_user_photos(student_id: UUID, db: Session) -> None:
-    """Delete every photo the student took: clear each photo attempt's photo path, OCR text,
-    hash and response, and delete its file from media storage, as purging old photos does. The
-    files are deleted directly, not through signed media links. Doesn't commit.
-
-    Not implemented yet: photo attempts aren't stored and the purge-media job whose deletion
-    this will reuse doesn't exist, so there are no photos to delete and this does nothing.
-    """
-    # TODO: call the purge-media job's photo deletion for this student's attempts once it exists

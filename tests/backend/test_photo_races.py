@@ -34,12 +34,15 @@ from sqlalchemy import Engine, Select, delete, func, select, text, update
 from sqlalchemy.orm import Session
 from verification_fixtures import jpeg
 
+from app.accounts import anonymise as anonymise_module
+from app.accounts.interface import anonymise_user
 from app.config import get_settings
 from app.errors import ErrorCode
 from app.game import control, shuffle
 from app.game import photo as game_photo
 from app.main import create_app
 from app.models.accounts import User
+from app.models.audit import AuditEvent
 from app.models.engagement import (
     DailyChallenge,
     PointsLedger,
@@ -396,3 +399,90 @@ def test_a_result_that_meets_a_shuffle_or_reset_is_dropped_without_a_deadlock(
     assert_error(dropped, HTTPStatus.CONFLICT, code)
     # nothing counted anywhere
     assert counted(test_engine, race_game) == (0, [], ["error"])
+
+
+@pytest.fixture
+def delete_account(test_engine: Engine, race_game: RaceGame) -> Iterator[Callable[[], None]]:
+    """delete_account(): an admin deletes (anonymises) the race game's student and commits, in a
+    session of its own. The admin and its audit entry are deleted after the test."""
+    with Session(test_engine) as session:
+        admin = User(
+            email=f"{uuid4().hex[:12]}@example.com",
+            username=f"admin_{uuid4().hex[:8]}",
+            role=UserRole.ADMIN,
+        )
+        session.add(admin)
+        session.commit()
+        admin_id, username = admin.id, session.get_one(User, race_game.student_id).username
+
+    def delete_now() -> None:
+        with Session(test_engine) as session:
+            anonymise_user(admin_id, race_game.student_id, username, session)
+            session.commit()
+
+    try:
+        yield delete_now
+    finally:
+        with Session(test_engine) as session:
+            session.execute(delete(AuditEvent).where(AuditEvent.actor_id == admin_id))
+            session.execute(delete(User).where(User.id == admin_id))
+            session.commit()
+
+
+@pytest.mark.parametrize("key", [KEY, None], ids=["with-key", "without-key"])
+def test_an_upload_that_meets_an_account_deletion_saves_no_photo(
+    key: str | None,
+    test_engine: Engine,
+    race_game: RaceGame,
+    send: Callable[..., Response],
+    delete_account: Callable[[], None],
+    ocr_reads: Callable[..., list[int]],
+    ocr_queue: OcrQueue,
+    hold_first_call: Callable[[object, str], Queue[Held]],
+    assert_error: Callable[[Response, int, ErrorCode], None],
+    stored_media_dir: Path,
+) -> None:
+    ocr_reads(SIGN)
+    holds = hold_first_call(anonymise_module, "delete_user_photos")
+
+    with ThreadPoolExecutor() as pool:
+        deleting = pool.submit(delete_account)
+        # the deletion has the student; the upload's sign-in check still sees an active account
+        held = holds.get(timeout=WAIT)
+        # with a key, the replay lookup's check refuses it; without one, the location's
+        upload = pool.submit(send, race_game, "POST", PHOTO, **photo(key))
+        wait_until_blocked_by(held.backend_pid, test_engine)
+        held.go_on.set()
+        deleting.result(timeout=WAIT)
+        refused = upload.result(timeout=WAIT)
+
+    assert_error(refused, HTTPStatus.FORBIDDEN, ErrorCode.ACCOUNT_DISABLED)
+    assert counted(test_engine, race_game) == (0, [], [])
+    assert list(stored_media_dir.iterdir()) == []
+
+
+def test_a_photo_being_read_when_its_account_is_deleted_is_dropped(
+    test_engine: Engine,
+    race_game: RaceGame,
+    send: Callable[..., Response],
+    held_reads: Queue[threading.Event],
+    delete_account: Callable[[], None],
+    assert_error: Callable[[Response, int, ErrorCode], None],
+    stored_media_dir: Path,
+) -> None:
+    with ThreadPoolExecutor() as pool:
+        upload = pool.submit(send, race_game, "POST", PHOTO, **photo(KEY))
+        read = held_reads.get(timeout=WAIT)
+        # no lock is held while the photo is read, so the deletion goes through now
+        delete_account()
+        read.set()
+        refused = upload.result(timeout=WAIT)
+
+    assert_error(refused, HTTPStatus.FORBIDDEN, ErrorCode.ACCOUNT_DISABLED)
+    assert counted(test_engine, race_game) == (0, [], ["error"])
+    assert list(stored_media_dir.iterdir()) == []
+    with Session(test_engine) as session:
+        attempt = session.scalars(
+            select(PhotoAttempt).where(PhotoAttempt.session_location_id.in_(rows_of(race_game)))
+        ).one()
+        assert (attempt.photo_path, attempt.ocr_raw_text) == (None, None)
