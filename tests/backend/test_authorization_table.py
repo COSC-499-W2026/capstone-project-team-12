@@ -24,7 +24,7 @@ from app.models.enums import ClassStaffRole
 
 # no access token: sign-up, login and email links, the refresh cookie, and signed media links
 PUBLIC = "public"
-# any account; joining or leaving a class and TA invitations check the role in the service
+# any account; joining or leaving a class checks the role in the service
 LOGIN = "login"
 # students and staff (Practice); admins don't play
 PLAYER = "player"
@@ -70,9 +70,9 @@ ROUTES = {
     ("GET", "/me/games"): PLAYER,
     ("POST", "/me/classes/join"): LOGIN,
     ("POST", "/me/classes/{class_id}/leave"): LOGIN,
-    ("GET", "/me/invitations"): LOGIN,
-    ("POST", "/me/invitations/{invitation_id}/accept"): LOGIN,
-    ("POST", "/me/invitations/{invitation_id}/decline"): LOGIN,
+    ("GET", "/me/invitations"): PLAYER,
+    ("POST", "/me/invitations/{invitation_id}/accept"): PLAYER,
+    ("POST", "/me/invitations/{invitation_id}/decline"): PLAYER,
     ("POST", "/games"): PLAYER,
     ("GET", "/games/current"): PLAYER,
     ("GET", "/games/{game_id}"): PLAYER,
@@ -88,7 +88,7 @@ ROUTES = {
     ("POST", "/games/{game_id}/reset"): PLAYER,
     ("POST", "/games/{game_id}/shuffle"): PLAYER,
     ("GET", "/classes/{class_id}/leaderboard"): CLASS_VIEWER,
-    ("GET", "/teacher/classes"): LOGIN,
+    ("GET", "/teacher/classes"): PLAYER,
     ("POST", "/teacher/classes"): STAFF,
     ("PATCH", "/teacher/classes/{class_id}"): CLASS_OWNER,
     ("POST", "/teacher/classes/{class_id}/archive"): CLASS_OWNER,
