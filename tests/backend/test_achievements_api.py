@@ -461,3 +461,4 @@ def test_campus_master_requires_every_playable_location_in_one_language(
     earned = _badge(_items(client, student, auth_headers), key)
     assert earned["unlocked"] is True
     assert earned["progress"] == {"current": 5, "required": 5}
+    assert _badge(_items(client, student, auth_headers, Language.FR), key)["unlocked"] is False

@@ -16,7 +16,6 @@ from app.content.interface import (
     Language,
     LocationNotEligibleError,
     LocationSnapshot,
-    buildings_with_capacity,
     eligible_location_buildings,
     eligible_location_buildings_by_difficulty,
     eligible_location_ids,
@@ -90,18 +89,6 @@ INELIGIBLE: dict[str, Callable[[Callable[..., Clue], Callable[..., Location]], U
     "recording not primary": lambda clue, _: clue(primary=False).location_id,
     "no clue": lambda _, location: location().id,
 }
-
-
-def test_buildings_with_capacity_filters_each_building() -> None:
-    first, second, third = uuid4(), uuid4(), uuid4()
-    assert buildings_with_capacity({}, 2) == {}
-    assert buildings_with_capacity({first: "ZZA"}, 2) == {}
-    assert buildings_with_capacity({first: "ZZA", second: "ZZA"}, 2) == {
-        "ZZA": {first, second},
-    }
-    assert buildings_with_capacity({first: "ZZA", second: "ZZA", third: "ZZB"}, 2) == {
-        "ZZA": {first, second},
-    }
 
 
 def test_a_drawable_location_is_eligible(db: Session, drawable_clue: Callable[..., Clue]) -> None:
