@@ -12,8 +12,8 @@ uncompleted locations, shuffle exclusions, NOT_ENOUGH_CONTENT).
 
 Eligibility is `DRAWABLE` from app.content.coverage, so the coverage report and the draw cannot
 disagree. Each function selects only the columns it needs, so no `Location` is loaded into
-the caller's session. Every function here only reads: it never commits, rolls back or explicitly
-flushes the caller's session (the automatic flush before a query is fine).
+the caller's session. The eligibility functions only read: they never commit, roll back or
+explicitly flush the caller's session (the automatic flush before a query is fine).
 
 `location_buildings` gives the building of any location, eligible or not, so a Basic game keeps
 its building after its own locations stop qualifying.
@@ -35,8 +35,12 @@ for those URLs directly; they are not part of this interface. If AudioService fi
 `location_snapshot` raises `LocationNotEligibleError`, the same as for any ineligible location.
 
 `Language` and `Difficulty` are defined in app.models.enums and re-exported here.
+
+`save_audio_report`: save a student's audio problem report (A29), which game puts together; see
+app.content.audio_reports.
 """
 
+from app.content.audio_reports import CLUE, AudioClip, AudioReportNote, save_audio_report
 from app.content.eligibility import (
     GpsPoint,
     LocationNotEligibleError,
@@ -52,6 +56,9 @@ from app.content.eligibility import (
 from app.models.enums import Difficulty, Language
 
 __all__ = [
+    "CLUE",
+    "AudioClip",
+    "AudioReportNote",
     "Difficulty",
     "GpsPoint",
     "Language",
@@ -64,4 +71,5 @@ __all__ = [
     "is_location_active",
     "location_buildings",
     "location_snapshot",
+    "save_audio_report",
 ]
