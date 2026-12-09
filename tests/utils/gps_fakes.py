@@ -1,7 +1,4 @@
-"""Fakes for the tests of utils/gps_replay.py, imported by name.
-
-Not a conftest.py: tests/backend has one, and with both on the import path the backend tests'
-`from conftest import ...` could pick up this folder's file instead."""
+"""Fakes and shared helpers for the gps_replay tests."""
 
 import json
 import threading

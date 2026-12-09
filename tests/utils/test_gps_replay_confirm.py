@@ -1,4 +1,4 @@
-"""utils/gps_replay.py (#46): confirm arrival and when the replay stops."""
+"""Tests for confirming arrival, bad API answers and the checks before a replay."""
 
 from typing import Any
 

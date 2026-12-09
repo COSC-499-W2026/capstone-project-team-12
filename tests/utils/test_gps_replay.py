@@ -1,4 +1,4 @@
-"""utils/gps_replay.py (#46): reading routes and replaying them against a fake API."""
+"""Tests for reading routes and replaying them against a fake API."""
 
 from collections.abc import Iterator
 from typing import Any
