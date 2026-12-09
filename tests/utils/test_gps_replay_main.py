@@ -1,4 +1,4 @@
-"""utils/gps_replay.py (#46): main() and the HTTP sender."""
+"""Tests for main(), Api.login and the HTTP sender."""
 
 from collections.abc import Iterator
 from typing import Any
