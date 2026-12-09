@@ -7,8 +7,9 @@ from fastapi import APIRouter
 from app.api.body_limit import document_body_limit
 from app.api.v1.admin import admin_router
 from app.api.v1.auth import auth_router
+from app.api.v1.class_invitations import teacher_class_invitations_router
+from app.api.v1.class_reports import leaderboard_router, teacher_reports_router
 from app.api.v1.classes import (
-    leaderboard_router,
     teacher_access_codes_router,
     teacher_classes_router,
 )
@@ -18,6 +19,7 @@ from app.api.v1.email_links import email_links_router
 from app.api.v1.games import games_router
 from app.api.v1.invitations import invitations_router
 from app.api.v1.me import me_classes_router, me_router
+from app.api.v1.me_engagement import me_engagement_router
 from app.api.v1.media import media_router
 from app.api.v1.verification import verification_router
 from app.errors import error_responses
@@ -35,11 +37,14 @@ for router in (
     leaderboard_router,
     teacher_classes_router,
     teacher_access_codes_router,
+    teacher_reports_router,
+    teacher_class_invitations_router,
     clue_plays_router,
     content_router,
     email_links_router,
     games_router,
     me_router,
+    me_engagement_router,
     invitations_router,
     media_router,
     verification_router,
