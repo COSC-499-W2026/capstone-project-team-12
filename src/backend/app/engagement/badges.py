@@ -46,7 +46,7 @@ def _is_perfect_session(session_id: UUID, required: int, db: Session) -> bool:
 
 
 def _campus_progress(student_id: UUID, language: Language, db: Session) -> tuple[int, int]:
-    """Count distinct completed locations among the language's current drawable content."""
+    """Count distinct completed locations a full game can draw in this language."""
     count = get_settings().locations_per_game
     playable: set[UUID] = set()
     for difficulty, buildings in eligible_location_buildings_by_difficulty(language, db).items():

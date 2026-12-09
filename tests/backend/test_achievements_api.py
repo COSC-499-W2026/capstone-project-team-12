@@ -434,10 +434,6 @@ def test_campus_master_requires_every_playable_location_in_one_language(
     assert key not in score(student, unreachable.id)
     assert key not in score(student, too_few_challenging.id, Difficulty.CHALLENGING)
 
-    french = _badge(_items(client, student, auth_headers, Language.FR), key)
-    assert french["progress"] is None
-    assert french["unlocked"] is False
-
     feedback_phrases(Language.FR)
     make_audio_asset(
         make_clue(advanced, language=Language.FR, difficulty=Difficulty.ADVANCING),

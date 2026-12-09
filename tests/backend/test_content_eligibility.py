@@ -18,6 +18,7 @@ from app.content.interface import (
     LocationSnapshot,
     buildings_with_capacity,
     eligible_location_buildings,
+    eligible_location_buildings_by_difficulty,
     eligible_location_ids,
     is_location_active,
     location_buildings,
@@ -158,6 +159,14 @@ def test_a_language_missing_a_feedback_phrase_has_no_eligible_locations(
     korean = drawable_clue(Language.KO, difficulty).location_id
     japanese = drawable_clue(Language.JA, difficulty).location_id
     assert korean in eligible_location_ids(Language.KO, difficulty, db)
+    korean_groups = eligible_location_buildings_by_difficulty(Language.KO, db)
+    assert korean in korean_groups[difficulty]
+    japanese_basic = drawable_clue(
+        Language.JA,
+        Difficulty.BASIC,
+        room_number="ZZJ 101",
+        accepted_answers=["ZZJ101"],
+    ).location_id
     db.execute(
         delete(FeedbackAudio).where(
             FeedbackAudio.code == FeedbackCode.NAV_GPS_WEAK, FeedbackAudio.language == Language.KO
@@ -166,6 +175,12 @@ def test_a_language_missing_a_feedback_phrase_has_no_eligible_locations(
     assert eligible_location_ids(Language.KO, difficulty, db) == frozenset()
     assert eligible_location_buildings(Language.KO, difficulty, db) == {}
     assert japanese in eligible_location_ids(Language.JA, difficulty, db)
+    assert eligible_location_buildings_by_difficulty(Language.KO, db) == {}
+    japanese_groups = eligible_location_buildings_by_difficulty(Language.JA, db)
+    assert japanese in japanese_groups[difficulty]
+    assert japanese_groups[Difficulty.BASIC][japanese_basic] == "ZZJ"
+    assert japanese_basic not in japanese_groups[difficulty]
+    assert japanese not in japanese_groups[Difficulty.BASIC]
 
 
 def test_eligible_locations_agree_with_the_coverage_report(
