@@ -7,11 +7,13 @@ from app.engagement.badges import (
     UnlockedAchievement,
     list_unlocked_achievements,
 )
+from app.engagement.class_participation import (
+    get_class_clue_plays,
+    get_class_participation,
+)
 from app.engagement.class_statistics import (
     LocationAnalytics,
-    get_class_clue_plays,
     get_class_location_analytics,
-    get_class_participation,
     get_personal_statistics,
 )
 from app.engagement.class_student_analytics import (
