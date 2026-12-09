@@ -5,7 +5,6 @@ from datetime import UTC, date, datetime
 import pytest
 
 from app.config import get_settings
-from app.engagement import class_participation
 from app.engagement.interface import get_class_participation
 from app.errors import AppError, ErrorCode
 from app.models.enums import Difficulty, LocationStatus, SessionState, UserRole
@@ -86,8 +85,7 @@ def test_date_boundaries_use_configured_timezone(
     make_session_location,
 ):
     _, student, classroom = _setup(make_user, make_class, make_class_staff, make_enrollment)
-    settings = get_settings().model_copy(update={"app_timezone": "UTC"})
-    monkeypatch.setattr(class_participation, "get_settings", lambda: settings)
+    monkeypatch.setattr(get_settings(), "app_timezone", "UTC")
     for timestamp in (
         datetime(2026, 11, 13, 23, 59, tzinfo=UTC),
         datetime(2026, 11, 14, 0, 0, tzinfo=UTC),

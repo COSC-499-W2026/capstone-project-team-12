@@ -7,7 +7,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.engagement.class_statistics import _enrollment_status
+from app.engagement.enrolment import enrollment_status
 from app.engagement.streaks import app_calendar_date, visible_streak
 from app.models.accounts import User
 from app.models.engagement import ClassEnrollment, PointsLedger, UserStats
@@ -162,7 +162,7 @@ def get_class_student_analytics(
                 student_id=student.id,
                 username=student.username,
                 is_active_enrollment=enrollment.is_active,
-                enrollment_status=_enrollment_status(enrollment),
+                enrollment_status=enrollment_status(enrollment),
                 joined_at=enrollment.joined_at,
                 left_at=enrollment.left_at,
                 sessions=sessions,

@@ -6,11 +6,9 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, extract, func, select
 from sqlalchemy.orm import Session
 
-from app.models.engagement import ClassEnrollment
 from app.models.enums import (
     ArrivalOverride,
     Difficulty,
-    EnrollmentStatus,
     Language,
     LocationStatus,
 )
@@ -155,11 +153,3 @@ def get_class_location_analytics(class_id: UUID, db: Session) -> ClassAnalytics:
         ) in rows[1:]
     ]
     return ClassAnalytics(class_stats, locations)
-
-
-def _enrollment_status(enrollment: ClassEnrollment) -> EnrollmentStatus:
-    if enrollment.is_active:
-        return EnrollmentStatus.ACTIVE
-    if enrollment.end_reason is None:
-        raise ValueError("Inactive enrollment is missing an end reason")
-    return EnrollmentStatus(enrollment.end_reason)
