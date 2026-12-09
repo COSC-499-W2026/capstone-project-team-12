@@ -106,6 +106,15 @@ def buildings_with_capacity(buildings: Mapping[UUID, str], count: int) -> dict[s
     return {code: ids for code, ids in by_building.items() if len(ids) >= count}
 
 
+def full_game_location_pools(
+    buildings: Mapping[UUID, str], difficulty: Difficulty, count: int
+) -> dict[str | None, set[UUID]]:
+    """Pools that can fill a new game, keyed by building for Basic and by None otherwise."""
+    if difficulty == Difficulty.BASIC:
+        return {code: ids for code, ids in buildings_with_capacity(buildings, count).items()}
+    return {None: set(buildings)} if len(buildings) >= count else {}
+
+
 def location_buildings(location_ids: Collection[UUID], db: Session) -> dict[UUID, str]:
     """The building of each of these locations, eligible or not, by location ID; unknown IDs
     are left out."""
