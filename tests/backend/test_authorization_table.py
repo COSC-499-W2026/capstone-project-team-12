@@ -115,6 +115,7 @@ ROUTES = {
     ("POST", "/content/import/clue-audio"): CONTENT,
     ("POST", "/content/import/feedback-audio"): CONTENT,
     ("GET", "/content/audio-reports"): STAFF,
+    ("POST", "/content/audio-reports/resolve"): CONTENT,
     ("GET", "/admin/staff"): ADMIN,
     ("POST", "/admin/staff"): ADMIN,
     ("GET", "/admin/users"): ADMIN,

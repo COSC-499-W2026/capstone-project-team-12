@@ -1,5 +1,6 @@
 """Review audio problem reports (A29; proposed DFD process 5.7, not drawn yet): staff list the
-reports by clip, with counts and reasons (D4); only content managers also get the notes.
+reports by clip, with counts and reasons (D4); only content managers also get the notes, and
+only they mark a clip's reports resolved.
 
 A clip is a clue recording (`audio_asset_id`) or a feedback phrase in one language
 (`feedback_code` and `language`), as a report names it. A clue clip carries its location's id,
@@ -7,20 +8,23 @@ room number and difficulty, so the recording to replace can be found; room numbe
 game's answers, so the list is for staff and never for a student. Notes are the students' own
 words and may name someone, so they are for content managers only. Reporters are never named.
 
-Read-only: two queries (the page and the number of clips), no lock, never flushes or commits.
+The list is read-only: two queries (the page and the number of clips), no lock, never flushes
+or commits. Resolving is one UPDATE, plus a check that the clip has reports when none was open;
+it never commits.
 """
 
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, Field
-from sqlalchemy import ColumnElement, Subquery, func, select
+from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import ColumnElement, Subquery, exists, func, select, update
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.orm import Session
 
+from app.errors import AppError, ErrorCode
 from app.models.content import AudioAsset, AudioReport, Clue, Location
 from app.models.enums import (
     AudioReportReason,
@@ -109,6 +113,69 @@ def list_audio_reports(
         .limit(limit)
     ).mappings()
     return [_group(row, show_notes) for row in rows], total
+
+
+class ClipToResolve(BaseModel):
+    """The clip whose reports to resolve, named as the list names it: a clue recording by its
+    `audio_asset_id`, or a feedback phrase by its `feedback_code` and `language`. A `clip` from
+    the list can be sent as it is: its other fields are ignored."""
+
+    audio_asset_id: UUID | None = Field(default=None, description="A clue recording")
+    feedback_code: FeedbackCode | None = Field(default=None, description="A feedback phrase")
+    language: Language | None = Field(
+        default=None,
+        description="The clip's language: needed with feedback_code; with audio_asset_id, it "
+        "must match the recording's reports",
+    )
+
+    @model_validator(mode="after")
+    def one_clip(self) -> Self:
+        phrase = self.feedback_code is not None
+        if (self.audio_asset_id is not None) == phrase or (phrase and self.language is None):
+            raise ValueError("Send audio_asset_id, or feedback_code with language")
+        return self
+
+
+def resolve_audio_reports(manager_id: UUID, clip: ClipToResolve, db: Session) -> int:
+    """Mark every open report of `clip` resolved by `manager_id` now, whatever its day or
+    reporter, and return how many there were. Reports in other languages of the same feedback
+    phrase stay open.
+
+    0 when every report of the clip is resolved already, so a retry is safe; 404 NOT_FOUND when
+    the clip has no report at all. Resolving doesn't lift the daily limit: a student who
+    reported the clip today still gets 409 ALREADY_REPORTED today (the status isn't in the
+    unique key). One UPDATE, whose row locks make two managers resolving at once count each
+    report once, plus a check that the clip has reports when none was open; never commits.
+    """
+    same_clip = _same_clip(clip)
+    resolved = db.scalars(
+        update(AudioReport)
+        .where(*same_clip, AudioReport.status == AudioReportStatus.OPEN)
+        # the UPDATE's own start, not the transaction's (now()): it also resolves reports
+        # committed after the transaction began, which must not look resolved before they were
+        # made
+        .values(
+            status=AudioReportStatus.RESOLVED,
+            resolved_by=manager_id,
+            resolved_at=func.statement_timestamp(),
+        )
+        .returning(AudioReport.id)
+    ).all()
+    if not resolved and not db.scalar(select(exists().where(*same_clip))):
+        raise AppError(ErrorCode.NOT_FOUND, "No report of this clip")
+    return len(resolved)
+
+
+def _same_clip(clip: ClipToResolve) -> list[ColumnElement[bool]]:
+    """The reports of `clip`."""
+    same: list[ColumnElement[bool]]
+    if clip.audio_asset_id is not None:
+        same = [AudioReport.audio_asset_id == clip.audio_asset_id]
+    else:
+        same = [AudioReport.feedback_code == clip.feedback_code]
+    if clip.language is not None:
+        same.append(AudioReport.language == clip.language)
+    return same
 
 
 def _groups(matching: Sequence[ColumnElement[bool]], show_notes: bool) -> Subquery:

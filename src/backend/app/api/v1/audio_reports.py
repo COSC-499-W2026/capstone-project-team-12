@@ -1,8 +1,9 @@
 """Audio problem reports (A29): a student reports the clue or feedback audio that just played,
-and staff list the reports by clip.
+staff list the reports by clip, and content managers resolve a clip's reports.
 
 A report isn't a game action, so it doesn't go through `play`. The list is under /content, for
-staff only: it names clue clips by room number. Only content managers get the students' notes.
+staff only: it names clue clips by room number. Only content managers get the students' notes
+and may resolve reports.
 """
 
 from datetime import date
@@ -25,13 +26,15 @@ from sqlalchemy.orm import Session
 
 from app.accounts.interface import get_current_user, require_player
 from app.api.pagination import Page, PageParams, page_params
-from app.api.v1.content import ACCESS_ERRORS, STAFF
+from app.api.v1.content import ACCESS_ERRORS, CONTENT_MANAGER, STAFF
 from app.content.interface import (
     CLUE,
     AudioClip,
     AudioReportGroup,
     AudioReportNote,
+    ClipToResolve,
     list_audio_reports,
+    resolve_audio_reports,
 )
 from app.db import get_db
 from app.errors import error_responses
@@ -163,3 +166,35 @@ def get_audio_reports(
         status, params.offset, params.page_size, db, show_notes=notes, language=language
     )
     return AudioReportGroupPage.of(items, params, total)
+
+
+class ResolveAudioReportsResponse(BaseModel):
+    resolved: int = Field(description="How many open reports this call resolved")
+
+
+@audio_reports_router.post(
+    "/resolve",
+    operation_id="resolveAudioReports",
+    summary="Mark a clip's audio problem reports resolved",
+    dependencies=CONTENT_MANAGER,
+    # NOT_AUTHENTICATED; FORBIDDEN_ROLE, ACCOUNT_DISABLED; NOT_FOUND
+    responses=error_responses(*ACCESS_ERRORS, HTTPStatus.NOT_FOUND),
+)
+def post_resolve_audio_reports(
+    clip: ClipToResolve,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> ResolveAudioReportsResponse:
+    """Mark every open report of one clip resolved, after its audio was replaced or checked:
+    send the recording's `audio_asset_id`, or a phrase's `feedback_code` with its `language`.
+    A `clip` from the list can be sent as it is (its other fields are ignored).
+
+    Resolves the clip's reports of every day and student, and records who resolved them and
+    when. `resolved` is 0 when they were all resolved already, so a retry is safe. Students who
+    reported the clip today still can't report it again today. 404 NOT_FOUND if the clip has no
+    report. Content managers only: 403 FORBIDDEN_ROLE for other staff, students (TAs included)
+    and admins.
+    """
+    resolved = resolve_audio_reports(user.id, clip, db)
+    db.commit()
+    return ResolveAudioReportsResponse(resolved=resolved)

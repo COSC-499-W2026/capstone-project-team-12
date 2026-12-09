@@ -41,9 +41,17 @@ app.content.audio_reports.
 
 `list_audio_reports` and `AudioReportGroup`: the reports by clip for staff; see
 app.content.audio_report_review.
+
+`resolve_audio_reports` and `ClipToResolve`: a content manager resolves a clip's open reports;
+see app.content.audio_report_review.
 """
 
-from app.content.audio_report_review import AudioReportGroup, list_audio_reports
+from app.content.audio_report_review import (
+    AudioReportGroup,
+    ClipToResolve,
+    list_audio_reports,
+    resolve_audio_reports,
+)
 from app.content.audio_reports import CLUE, AudioClip, AudioReportNote, save_audio_report
 from app.content.eligibility import (
     GpsPoint,
@@ -64,6 +72,7 @@ __all__ = [
     "AudioClip",
     "AudioReportGroup",
     "AudioReportNote",
+    "ClipToResolve",
     "Difficulty",
     "GpsPoint",
     "Language",
@@ -77,5 +86,6 @@ __all__ = [
     "list_audio_reports",
     "location_buildings",
     "location_snapshot",
+    "resolve_audio_reports",
     "save_audio_report",
 ]
