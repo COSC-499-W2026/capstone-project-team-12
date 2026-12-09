@@ -12,16 +12,22 @@ from sqlalchemy.orm import Session
 from app.accounts.interface import (
     require_player,
 )
+from app.api.pagination import Page, PageParams, page_params
 from app.db import get_db
 from app.engagement.interface import (
     get_engagement_overview,
+    get_personal_statistics,
     list_unlocked_achievements,
 )
 from app.errors import error_responses
+from app.game.interface import list_history
 from app.models.accounts import User
 from app.models.enums import (
     DailyChallengeType,
+    Difficulty,
     Language,
+    SessionEndReason,
+    SessionState,
 )
 
 me_engagement_router = APIRouter(prefix="/me", tags=["me"])
@@ -191,3 +197,94 @@ def get_my_achievements(
     return AchievementsResponse(
         achievements=[AchievementResponse.model_validate(item) for item in achievements]
     )
+
+
+class PersonalStatisticsResponse(BaseModel):
+    """The player's historical results for one language and difficulty."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    language: Language
+    difficulty: Difficulty
+    locations_completed: int
+    completion_rate: float = Field(
+        description="Percentage of completed or failed results completed."
+    )
+    average_time_seconds: float | None = Field(
+        description="Mean time for timed completions, with each result capped at 1,800 seconds."
+    )
+
+
+@me_engagement_router.get(
+    "/statistics",
+    response_model=list[PersonalStatisticsResponse],
+    operation_id="getMyStatistics",
+    summary="Get my gameplay statistics",
+    description=(
+        "Return the signed-in player's completed location count, completion percentage, and "
+        "average completion time by language and difficulty, for classroom and Practice games. "
+        "Only completed and failed results count toward the percentage. Each completed location "
+        "contributes at most 30 minutes to the average. Groups without timed completions have "
+        "a null average. Players with no completed or failed results receive an empty list."
+    ),
+    responses=error_responses(HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN),
+)
+def get_my_statistics(
+    user: Annotated[User, Depends(require_player)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[PersonalStatisticsResponse]:
+    return [
+        PersonalStatisticsResponse.model_validate(row)
+        for row in get_personal_statistics(user.id, db)
+    ]
+
+
+class GameHistoryItemResponse(BaseModel):
+    """One finished game. Never a location's name, room or coordinates."""
+
+    session_id: UUID
+    started_at: datetime
+    ended_at: datetime = Field(
+        description="When the game was completed, quit, reset, expired or closed with its class."
+    )
+    language: Language
+    difficulty: Difficulty
+    class_id: UUID | None = Field(description="Null for Practice.")
+    state: SessionState = Field(description="completed or abandoned.")
+    end_reason: SessionEndReason | None = Field(description="Null for a completed game.")
+    total_score: int
+    locations_completed: int
+
+
+class GameHistoryResponse(Page[GameHistoryItemResponse]):
+    """A page of finished games."""
+
+
+@me_engagement_router.get(
+    "/games",
+    response_model=GameHistoryResponse,
+    operation_id="listMyGames",
+    summary="List my finished games",
+    description=(
+        "The signed-in user's finished games (completed, or abandoned for any reason: quit, "
+        "reset, expired or class closed), newest first, optionally in one language. Open games "
+        "are not listed; an open game that has been idle for the expiry limit is expired first, "
+        "so it is listed. Paged with page and page_size (default 20, at most 100); a page past "
+        "the end has no items. The details of a game come from its summary. "
+        "Admins don't play, so for them it is 403 FORBIDDEN_ROLE."
+    ),
+    responses=error_responses(HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN),
+)
+def list_my_games(
+    user: Annotated[User, Depends(require_player)],
+    db: Annotated[Session, Depends(get_db)],
+    params: Annotated[PageParams, Depends(page_params)],
+    language: Language | None = None,
+) -> GameHistoryResponse:
+    """Read one page of the history; an expiry done while reading is committed."""
+    history = list_history(user.id, language, params.page, params.page_size, db)
+    db.commit()
+    items = [
+        GameHistoryItemResponse.model_validate(item, from_attributes=True) for item in history.items
+    ]
+    return GameHistoryResponse.of(items, params, history.total)
