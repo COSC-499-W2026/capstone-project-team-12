@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from datetime import UTC, datetime
+from http import HTTPStatus
 
 import pytest
 from conftest import TwoClassStudent
@@ -55,10 +56,16 @@ def test_remove_blocks_join_and_restore_reuses_enrolment(
     classmate_game = make_game_session(class_id=school_class.id)
     code = db.get_one(AccessCode, enrolment.access_code_id)
     joined_at = enrolment.joined_at
+    students_path, _ = student_path.rsplit("/", 1)
 
     for _ in range(2):
         response = client.delete(student_path, headers=owner_headers)
-        assert response.status_code == 204, response.text
+        assert response.status_code == HTTPStatus.NO_CONTENT, response.text
+    response = client.get(students_path, headers=owner_headers)
+    assert response.status_code == HTTPStatus.OK, response.text
+    assert [(row["enrollment_status"], row["is_active_enrollment"]) for row in response.json()] == [
+        ("removed", False)
+    ]
     db.refresh(enrolment)
     db.refresh(student)
     db.refresh(game)
@@ -80,7 +87,12 @@ def test_remove_blocks_join_and_restore_reuses_enrolment(
 
     for _ in range(2):
         response = client.post(f"{student_path}/restore", headers=owner_headers)
-        assert response.status_code == 204, response.text
+        assert response.status_code == HTTPStatus.NO_CONTENT, response.text
+    response = client.get(students_path, headers=owner_headers)
+    assert response.status_code == HTTPStatus.OK, response.text
+    assert [(row["enrollment_status"], row["is_active_enrollment"]) for row in response.json()] == [
+        ("active", True)
+    ]
     retry = client.post(
         "/api/v1/me/classes/join", json={"access_code": code.code}, headers=student_headers
     )

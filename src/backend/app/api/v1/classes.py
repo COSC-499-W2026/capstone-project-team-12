@@ -47,6 +47,7 @@ from app.models.enums import (
     ClassStaffRole,
     Difficulty,
     DifficultySuggestion,
+    EnrollmentStatus,
     InvitationStatus,
     Language,
     LocationStatus,
@@ -378,6 +379,9 @@ class StudentAnalyticsResponse(BaseModel):
     student_id: UUID
     username: str
     is_active_enrollment: bool
+    enrollment_status: EnrollmentStatus = Field(
+        description="Only students with status removed can be restored."
+    )
     joined_at: datetime
     left_at: datetime | None
     sessions: int
