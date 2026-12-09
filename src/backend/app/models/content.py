@@ -203,8 +203,8 @@ _RESOLVED = f"status = '{AudioReportStatus.RESOLVED}'"
 
 class AudioReport(Base):
     """A student's report of a problem with one clip: the clue recording of the game's current
-    location, or a feedback phrase (A29, DFD 5.6). Content managers list the open reports by clip
-    and resolve them (5.5). A report never changes the game it was sent from.
+    location, or a feedback phrase (A29, proposed DFD 5.6). Content managers list the open reports
+    by clip and resolve them (proposed 5.7). A report never changes the game it was sent from.
 
     A clip is its recording (`audio_asset_id`), or its phrase (`feedback_code` and `language`).
     A student reports a clip at most once per local day (America/Vancouver); resolving the

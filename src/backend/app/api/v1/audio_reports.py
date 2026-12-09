@@ -1,12 +1,16 @@
-"""Audio problem reports (A29): a student reports the clue or feedback audio that just played.
-It isn't a game action, so it doesn't go through `play`."""
+"""Audio problem reports (A29): a student reports the clue or feedback audio that just played,
+and content managers list the reports by clip.
+
+A report isn't a game action, so it doesn't go through `play`. The list is under /content, for
+content managers only: it names clue clips by room number.
+"""
 
 from datetime import date
 from http import HTTPStatus
 from typing import Annotated, Any, Self
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import (
     BaseModel,
     Field,
@@ -20,14 +24,23 @@ from pydantic import (
 from sqlalchemy.orm import Session
 
 from app.accounts.interface import require_player
-from app.content.interface import CLUE, AudioClip, AudioReportNote
+from app.api.pagination import Page, PageParams, page_params
+from app.api.v1.content import ACCESS_ERRORS, CONTENT_MANAGER
+from app.content.interface import (
+    CLUE,
+    AudioClip,
+    AudioReportGroup,
+    AudioReportNote,
+    list_audio_reports,
+)
 from app.db import get_db
 from app.errors import error_responses
 from app.game.interface import record_audio_report
 from app.models.accounts import User
-from app.models.enums import AudioReportReason
+from app.models.enums import AudioReportReason, AudioReportStatus, Language
 
 game_audio_reports_router = APIRouter(prefix="/games", tags=["games"])
+audio_reports_router = APIRouter(prefix="/content/audio-reports", tags=["content"])
 
 
 class AudioReportRequest(BaseModel):
@@ -113,3 +126,38 @@ def report_audio_problem(
     return AudioReportResponse(
         id=report.id, clip=request.clip, reason=request.reason, report_date=report.report_date
     )
+
+
+class AudioReportGroupPage(Page[AudioReportGroup]):
+    """A page of audio problem reports, one item per clip."""
+
+
+@audio_reports_router.get(
+    "",
+    operation_id="listAudioReports",
+    summary="List audio problem reports by clip",
+    dependencies=CONTENT_MANAGER,
+    # NOT_AUTHENTICATED; FORBIDDEN_ROLE, ACCOUNT_DISABLED
+    responses=error_responses(*ACCESS_ERRORS),
+)
+def get_audio_reports(
+    db: Annotated[Session, Depends(get_db)],
+    params: Annotated[PageParams, Depends(page_params)],
+    status: Annotated[
+        AudioReportStatus, Query(description="Only reports in this status")
+    ] = AudioReportStatus.OPEN,
+    language: Annotated[Language | None, Query(description="Only reports in this language")] = None,
+) -> AudioReportGroupPage:
+    """The reports by clip: a clue recording (with its location's id, room number and
+    difficulty) or a feedback phrase in one language, each with its count, a count per reason
+    and the students' notes (newest first). Who reported is never shown.
+
+    Open reports unless `status` says otherwise. The clips with the most reports come first,
+    then the most recently reported. Paged with page and page_size (default 20, at most 100); a
+    page past the end has no items. Content managers only: 403 FORBIDDEN_ROLE for other staff,
+    students (TAs included) and admins.
+    """
+    items, total = list_audio_reports(
+        status, params.offset, params.page_size, db, language=language
+    )
+    return AudioReportGroupPage.of(items, params, total)

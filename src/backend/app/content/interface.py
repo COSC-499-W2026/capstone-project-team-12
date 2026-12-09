@@ -38,8 +38,16 @@ for those URLs directly; they are not part of this interface. If AudioService fi
 
 `save_audio_report`: save a student's audio problem report (A29), which game puts together; see
 app.content.audio_reports.
+
+`list_audio_reports` gives content managers the reports in one status (and language) by clip,
+most reported first, a page at a time: each `AudioReportGroup` has the clip (a clue recording
+with its location's id, room number and difficulty, or a feedback phrase and language), the
+count, a count per reason and the notes. Room numbers are answers, so the list is for content
+managers only and never for a student. Read-only, no lock. The code is in
+app.content.audio_report_review.
 """
 
+from app.content.audio_report_review import AudioReportGroup, list_audio_reports
 from app.content.audio_reports import CLUE, AudioClip, AudioReportNote, save_audio_report
 from app.content.eligibility import (
     GpsPoint,
@@ -58,6 +66,7 @@ from app.models.enums import Difficulty, Language
 __all__ = [
     "CLUE",
     "AudioClip",
+    "AudioReportGroup",
     "AudioReportNote",
     "Difficulty",
     "GpsPoint",
@@ -69,6 +78,7 @@ __all__ = [
     "eligible_location_buildings_by_difficulty",
     "eligible_location_ids",
     "is_location_active",
+    "list_audio_reports",
     "location_buildings",
     "location_snapshot",
     "save_audio_report",
