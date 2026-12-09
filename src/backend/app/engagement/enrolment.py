@@ -9,8 +9,9 @@ from sqlalchemy.orm import Session
 
 from app.errors import AppError, ErrorCode
 from app.models.accounts import ClassStaff, User
-from app.models.engagement import Class, ClassEnrollment
-from app.models.enums import ClassStaffRole, EnrollmentEndReason, Language
+from app.models.engagement import AccessCode, Class, ClassEnrollment
+from app.models.enums import ClassStaffRole, EnrollmentEndReason, Language, UserRole
+from app.services.locks import lock_user
 
 
 def get_class_language(class_id: UUID, db: Session) -> Language | None:
@@ -229,4 +230,227 @@ def archive_class(class_id: UUID, db: Session) -> None:
     for student in students:
         if student.current_class_id == class_id:
             student.current_class_id = _next_current_class(student.id, class_id, db)
+    db.flush()
+
+
+@dataclass(frozen=True)
+class JoinedClass:
+    class_id: UUID
+    language: Language
+
+
+def validate_code_and_enrol(
+    student_id: UUID,
+    code: str,
+    db: Session,
+) -> JoinedClass:
+    """Validate an access code and enrol a student in its class.
+
+    Return the class ID and language, selecting the class for a new or reactivated enrolment.
+
+    An active enrolment can be retried with any code for its class, including
+    expired, exhausted, or deactivated codes, without changing the enrolment,
+    current class selection, or code usage.
+
+    Raises:
+        INVALID_ACCESS_CODE: Code is unknown, inactive, expired, or used up
+            unless it qualifies for an existing-enrolment retry.
+        ACCOUNT_DISABLED: User account is deactivated.
+        FORBIDDEN_ROLE: User is missing or is not a student.
+        CLASS_ARCHIVED: Class is archived.
+        TA_SAME_CLASS_CONFLICT: Student assists the target class.
+        ALREADY_IN_CLASS_FOR_LANGUAGE: Student already has an active class
+            in the same language in a different classroom.
+        REMOVED_FROM_CLASS: Student was removed from this class.
+
+    Input is normalized by removing spaces and hyphens and converting
+    to uppercase.
+
+    Locks are acquired in student, access code, then class order.
+    It does not commit. The caller owns the transaction.
+    """
+    normalized_code = "".join(code.upper().split()).replace("-", "")
+    now = datetime.now(UTC)
+
+    user = lock_user(student_id, db)
+
+    if user is None:
+        raise AppError(ErrorCode.FORBIDDEN_ROLE)
+
+    if not user.is_active:
+        raise AppError(ErrorCode.ACCOUNT_DISABLED)
+
+    if user.role != UserRole.STUDENT:
+        raise AppError(ErrorCode.FORBIDDEN_ROLE)
+
+    access_code = db.scalar(
+        select(AccessCode).where(AccessCode.code == normalized_code).with_for_update()
+    )
+
+    if access_code is None:
+        raise AppError(ErrorCode.INVALID_ACCESS_CODE)
+
+    existing = db.scalar(
+        select(ClassEnrollment).where(
+            ClassEnrollment.student_id == student_id,
+            ClassEnrollment.class_id == access_code.class_id,
+        )
+    )
+
+    is_retry = existing is not None and existing.is_active
+    # Unavailable codes may only be used to retry an active enrolment in this class.
+    if not is_retry and (
+        not access_code.is_active
+        or access_code.expires_at <= now
+        or (access_code.max_uses is not None and access_code.uses_count >= access_code.max_uses)
+    ):
+        raise AppError(ErrorCode.INVALID_ACCESS_CODE)
+
+    school_class = _lock_class(access_code.class_id, db)
+    if school_class.archived_at is not None:
+        raise AppError(ErrorCode.CLASS_ARCHIVED)
+
+    _reject_assistant(student_id, school_class.id, db)
+
+    joined = JoinedClass(school_class.id, Language(school_class.target_language))
+    if is_retry:
+        return joined
+
+    if existing is not None and existing.end_reason == EnrollmentEndReason.REMOVED:
+        raise AppError(ErrorCode.REMOVED_FROM_CLASS)
+
+    active_enrolment = _active_enrolment_for_language(student_id, school_class.target_language, db)
+    if active_enrolment is not None:
+        raise AppError(ErrorCode.ALREADY_IN_CLASS_FOR_LANGUAGE)
+
+    if existing is not None:
+        # Reuse the existing row and preserve the original joining date.
+        existing.is_active = True
+        existing.end_reason = None
+        existing.left_at = None
+        existing.access_code_id = access_code.id
+    else:
+        db.add(
+            ClassEnrollment(
+                student_id=student_id,
+                class_id=school_class.id,
+                access_code_id=access_code.id,
+                language=school_class.target_language,
+                is_active=True,
+                end_reason=None,
+                left_at=None,
+            )
+        )
+
+    user.current_class_id = school_class.id
+
+    # Increment atomically without committing the caller's transaction.
+    db.execute(
+        update(AccessCode)
+        .where(AccessCode.id == access_code.id)
+        .values(uses_count=AccessCode.uses_count + 1)
+    )
+
+    db.flush()
+    return joined
+
+
+def leave_class(student_id: UUID, class_id: UUID, db: Session) -> None:
+    """Leave an active classroom without committing the transaction.
+
+    Preserve the enrolment record so the student can rejoin later.
+    If the current class is being left, select another active class
+    or clear the current selection. Routes call game.interface.leave_class_and_end_games,
+    which also ends the student's open games in the class.
+    """
+    student = lock_user(student_id, db)
+
+    if student is None:
+        raise AppError(ErrorCode.NOT_FOUND)
+
+    if not student.is_active:
+        raise AppError(ErrorCode.ACCOUNT_DISABLED)
+
+    if student.role != UserRole.STUDENT:
+        raise AppError(ErrorCode.FORBIDDEN_ROLE)
+
+    enrollment = db.scalar(
+        select(ClassEnrollment).where(
+            ClassEnrollment.student_id == student_id,
+            ClassEnrollment.class_id == class_id,
+            ClassEnrollment.is_active.is_(True),
+        )
+    )
+
+    if enrollment is None:
+        raise AppError(ErrorCode.NOT_FOUND)
+
+    _end_enrolment(student, enrollment, EnrollmentEndReason.LEFT, db)
+
+
+def _end_enrolment(
+    student: User, enrollment: ClassEnrollment, reason: EnrollmentEndReason, db: Session
+) -> None:
+    class_id = enrollment.class_id
+    enrollment.is_active = False
+    enrollment.end_reason = reason
+    enrollment.left_at = datetime.now(UTC)
+
+    if student.current_class_id == class_id:
+        student.current_class_id = _next_current_class(student.id, class_id, db)
+
+    db.flush()
+
+
+def _lock_class_enrolment(
+    student_id: UUID, class_id: UUID, db: Session
+) -> tuple[User, ClassEnrollment]:
+    student = lock_user(student_id, db)
+    if student is None:
+        raise AppError(ErrorCode.NOT_FOUND)
+
+    school_class = _lock_class(class_id, db)
+    if school_class.archived_at is not None:
+        raise AppError(ErrorCode.CLASS_ARCHIVED)
+
+    enrolment = db.scalar(
+        select(ClassEnrollment)
+        .where(ClassEnrollment.student_id == student_id, ClassEnrollment.class_id == class_id)
+        .execution_options(populate_existing=True)
+    )
+    if enrolment is None:
+        raise AppError(ErrorCode.NOT_FOUND)
+    return student, enrolment
+
+
+def remove_student(student_id: UUID, class_id: UUID, db: Session) -> bool:
+    """End an active enrolment and return whether it changed. Does not commit.
+
+    Routes call game.interface.remove_student_and_end_games, which also ends the student's open
+    games in the class.
+    """
+    student, enrolment = _lock_class_enrolment(student_id, class_id, db)
+    if enrolment.end_reason == EnrollmentEndReason.REMOVED:
+        return False
+    if not enrolment.is_active:
+        raise AppError(ErrorCode.NOT_FOUND)
+    _end_enrolment(student, enrolment, EnrollmentEndReason.REMOVED, db)
+    return True
+
+
+def restore_student(student_id: UUID, class_id: UUID, db: Session) -> None:
+    """Reactivate a removed enrolment in place. Does not consume a code or commit."""
+    _, enrolment = _lock_class_enrolment(student_id, class_id, db)
+    if enrolment.is_active:
+        return
+    if enrolment.end_reason != EnrollmentEndReason.REMOVED:
+        raise AppError(ErrorCode.NOT_FOUND)
+
+    _reject_assistant(student_id, class_id, db)
+    if _active_enrolment_for_language(student_id, enrolment.language, db) is not None:
+        raise AppError(ErrorCode.ALREADY_IN_CLASS_FOR_LANGUAGE)
+
+    enrolment.is_active = True
+    enrolment.end_reason = None
+    enrolment.left_at = None
     db.flush()
