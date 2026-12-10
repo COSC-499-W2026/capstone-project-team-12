@@ -10,8 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from app.api.v1.me_engagement import RecentBadgeResponse
-from app.game.current_location import Stage
-from app.game.summary import GameSummary
+from app.game.interface import GameSummary, Stage
 from app.models.enums import (
     Difficulty,
     FeedbackCode,

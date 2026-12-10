@@ -1,38 +1,6 @@
-"""Public interface of app.game: the only module other components, routes and CLI jobs may
-import.
+"""Public interface of app.game: the only module other components, routes and CLI jobs may import.
 
-When code outside game needs something from it, agree on the signature with its users first,
-then add it here.
-
-archive_class_and_end_games, remove_student_and_end_games, leave_class_and_end_games: archiving
-a class, or a student leaving or being removed, ends their open games. Engagement doesn't call
-game (that would be a cycle), so game calls engagement first, then ends the games, in the same
-transaction (spec, Architecture and Session Lifecycle).
-
-get_open_session_id: switching the current class or the Practice language is refused while the
-student has an open game (spec, Starting a Session), so accounts asks game instead of reading
-game_sessions. refuse_if_game_open raises the same 409 as starting a game.
-
-expire_idle_sessions: the expire-sessions job (spec, Scheduled Jobs) ends games that have been
-idle for the limit.
-
-list_history: GET /me/games reads one page of the student's finished games.
-
-list_games_for_export: an admin's export of an account holds every game the student played,
-with its locations.
-
-clear_positions: deleting (anonymising) an account clears the GPS positions kept in its games.
-
-record_clue_play: POST /games/{id}/clue-plays counts one play of the current location's clue.
-
-begin_photo, read_photo_sign, finish_photo, release_photo: POST /games/{id}/verification/photo's
-two phases, the OCR between them and the clean-up when the photo gets no result (A10; spec Stage
-2). begin_photo returns a PhotoReplay (the stored response of a repeated Idempotency-Key) or a
-PhotoUpload (the reserved attempt, what OCR needs and its OCR queue place). read_photo_sign reads
-it in a reading slot, outside any transaction. finish_photo counts the OCR result and hands the
-route a PhotoOutcome (its PhotoProgress and FeedbackPhrases) to build the response body from;
-game stores that body for replays. The route commits after each phase. Stage: the photo response
-names the next location's stage.
+Callers own the transaction for all write services exported here.
 """
 
 from datetime import UTC, datetime
@@ -41,10 +9,13 @@ from uuid import UUID
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.game.arrival import confirm_arrival
 from app.game.clue_plays import record_clue_play
-from app.game.current_location import Stage
+from app.game.control import pause_game, quit_game, reset_game, resume_game
+from app.game.current_location import CurrentLocation, Stage, get_current_location
 from app.game.export import list_games_for_export
 from app.game.history import list_history
+from app.game.navigation import Ping, Trend, process_ping
 from app.game.photo import (
     FeedbackPhrase,
     PhotoOutcome,
@@ -65,29 +36,50 @@ from app.game.sessions import (
     remove_student_and_end_games,
     session_idle_limit,
 )
+from app.game.shuffle import shuffle_game
+from app.game.start import start_game
+from app.game.status import GameStatus, find_current_game, get_game
+from app.game.summary import GameSummary, get_summary
 from app.models.game import OPEN_SESSION_STATES, GameSession, SessionLocation
 
 __all__ = [
+    "CurrentLocation",
     "FeedbackPhrase",
+    "GameStatus",
+    "GameSummary",
     "PhotoOutcome",
     "PhotoProgress",
     "PhotoReplay",
     "PhotoUpload",
+    "Ping",
     "Stage",
+    "Trend",
     "archive_class_and_end_games",
     "begin_photo",
     "clear_positions",
+    "confirm_arrival",
     "expire_idle_sessions",
+    "find_current_game",
     "finish_photo",
+    "get_current_location",
+    "get_game",
     "get_open_session_id",
+    "get_summary",
     "leave_class_and_end_games",
     "list_games_for_export",
     "list_history",
+    "pause_game",
+    "process_ping",
+    "quit_game",
     "read_photo_sign",
     "record_clue_play",
     "refuse_if_game_open",
     "release_photo",
     "remove_student_and_end_games",
+    "reset_game",
+    "resume_game",
+    "shuffle_game",
+    "start_game",
 ]
 
 

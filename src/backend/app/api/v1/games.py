@@ -19,14 +19,25 @@ from app.api.v1.game_responses import (
 )
 from app.db import get_db
 from app.errors import AppError, ErrorCode, error_responses
-from app.game.arrival import confirm_arrival
-from app.game.control import pause_game, quit_game, reset_game, resume_game
-from app.game.current_location import CurrentLocation, get_current_location
-from app.game.navigation import Ping, Trend, process_ping
-from app.game.shuffle import shuffle_game
-from app.game.start import start_game
-from app.game.status import GameStatus, find_current_game, get_game
-from app.game.summary import GameSummary, get_summary
+from app.game.interface import (
+    CurrentLocation,
+    GameStatus,
+    GameSummary,
+    Ping,
+    Trend,
+    confirm_arrival,
+    find_current_game,
+    get_current_location,
+    get_game,
+    get_summary,
+    pause_game,
+    process_ping,
+    quit_game,
+    reset_game,
+    resume_game,
+    shuffle_game,
+    start_game,
+)
 from app.models.accounts import User
 from app.models.enums import ArrivalOverride, Difficulty, Language, SessionState
 
