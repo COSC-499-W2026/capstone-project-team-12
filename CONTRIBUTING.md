@@ -56,9 +56,18 @@ CI automatically checks:
 - Alembic migrations
 - the dependency rules (`utils/dep_graph.py`) and that the OpenAPI document can be generated
 - a stacked PR (its base is another PR's branch) has no merge commits: update it with rebase
-- pytest (in parallel) and test coverage
+- pytest (in parallel; a failed test is retried once and listed as flaky, so fix it) and test coverage (at least 95%)
 
-A PR that only changes `docs/` or `README.md` skips the backend checks.
+A PR that only changes `docs/`, `README.md` or `CONTRIBUTING.md` skips the backend checks (a file moved out of another folder into `docs/` still counts as a code change).
+
+`pytest -n N` creates one database per worker, named `<database>_<run id>_gwN` (for example `hunt_test_1a2b3c4d5e6f_gw0`), and drops it at the end. If a run is killed (Ctrl+C twice, `kill -9`) the databases stay. Nothing deletes them automatically. To list and remove them by hand:
+
+```
+psql "$ADMIN_URL" -c "SELECT datname FROM pg_database WHERE datname ~ '_gw[0-9]+$'"
+psql "$ADMIN_URL" -c 'DROP DATABASE "hunt_test_1a2b3c4d5e6f_gw0" WITH (FORCE)'
+```
+
+`$ADMIN_URL` is your normal database URL in plain `postgresql://` form (no `+psycopg`), pointing at the `postgres` database. Only drop names from runs that are no longer running.
 
 ## API changes
 
