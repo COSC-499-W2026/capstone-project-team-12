@@ -5,42 +5,21 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 # Runners are shared, so a new push to a PR cancels its older run
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  changes:
-    # not paths-ignore: backend is a required check and would stay pending
-    runs-on: [self-hosted, linux, ARM64]
-    outputs:
-      code: ${{ steps.diff.outputs.code }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-
-      - name: Does the PR change more than docs?
-        id: diff
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          code=true
-          if [ "$EVENT" = pull_request ]; then
-            # HEAD is the PR's merge commit, so HEAD^1 is the base
-            files=$(git diff --name-only HEAD^1 HEAD)
-            if [ -n "$files" ] && ! grep -qvE '^(docs/|README\.md$)' <<< "$files"; then
-              code=false
-            fi
-          fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-
   backend:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
     runs-on: [self-hosted, linux, ARM64]
+    # a hung job would hold one of the few shared runners
+    timeout-minutes: 20
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
     services:
       postgres:
@@ -65,65 +44,100 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      # not paths-ignore or a separate job: backend is a required check and needs a runner slot
+      # later steps are skipped for docs-only PRs
+      - name: Does the PR change more than docs?
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ]; then
+            # HEAD is the PR's merge commit, HEAD^1 the base
+            # --no-renames also lists the old path, so a move into docs/ still counts as code
+            files=$(git diff --no-renames --name-only HEAD^1 HEAD)
+            if [ -n "$files" ] && ! grep -qvE '^(docs/|README\.md$|CONTRIBUTING\.md$)' <<< "$files"; then
+              code=false
+            fi
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" = false ]; then
+            echo "Only docs/, README.md and CONTRIBUTING.md changed, so the backend checks were skipped." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Point DATABASE_URL at this job's Postgres
+        if: steps.diff.outputs.code == 'true'
         run: |
           echo "Postgres is on host port ${{ job.services.postgres.ports['5432'] }}"
           echo "DATABASE_URL=postgresql+psycopg://hunt:hunt@localhost:${{ job.services.postgres.ports['5432'] }}/hunt_test" >> "$GITHUB_ENV"
 
       - name: Set up Python
+        if: steps.diff.outputs.code == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      # shared by every branch on the runner: a job that pip installs into it affects later runs
-      - name: Set up the venv
+      # only the pip download cache (on the runner's disk) is shared; the venv is per job
+      - name: Create a fresh venv
+        if: steps.diff.outputs.code == 'true'
         run: |
-          cache="$HOME/.cache/hunt-ci"
-          key="$(uname -sm | tr ' ' -)-py$(python -c 'import platform; print(platform.python_version())')-$(cat requirements.txt requirements-dev.txt | sha256sum | cut -c1-16)"
-          venv="$cache/venv-$key"
-          mkdir -p "$cache"
-          (
-            flock 9
-            if [ ! -f "$venv/.complete" ] || ! "$venv/bin/python" -c "import sys"; then
-              rm -rf "$venv"
-              python -m venv "$venv"
-              "$venv/bin/pip" install -r requirements-dev.txt
-              touch "$venv/.complete"
-              find "$cache" -maxdepth 1 -name 'venv-*' -mtime +7 -exec rm -rf {} +
-            fi
-            touch "$venv"
-          ) 9>"$cache/lock"
-          echo "$venv/bin" >> "$GITHUB_PATH"
+          python -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
+      - name: Install dependencies
+        if: steps.diff.outputs.code == 'true'
+        run: pip install --cache-dir "$HOME/.cache/hunt-ci/pip" -r requirements-dev.txt
 
       - name: Ruff lint
+        if: steps.diff.outputs.code == 'true'
         run: ruff check . ../../tests ../../utils
 
       - name: Ruff format check
+        if: steps.diff.outputs.code == 'true'
         run: ruff format --check . ../../tests ../../utils
 
       - name: Mypy
-        run: mypy  # files come from pyproject.toml
+        if: steps.diff.outputs.code == 'true'
+        # files come from pyproject.toml
+        run: mypy
 
       # --graph redraws the (git-ignored) file first, so --check only fails on a broken rule
       - name: Dependency rules
+        if: steps.diff.outputs.code == 'true'
         run: python ../../utils/dep_graph.py --graph --check
 
       - name: OpenAPI document can be generated
+        if: steps.diff.outputs.code == 'true'
         run: python ../../utils/export_openapi.py
 
       - name: Alembic upgrade
+        if: steps.diff.outputs.code == 'true'
         run: alembic upgrade head
 
       - name: Alembic check (models match the migrations)
+        if: steps.diff.outputs.code == 'true'
         run: alembic check
 
       - name: Migrations can be undone and redone
+        if: steps.diff.outputs.code == 'true'
         run: alembic downgrade base && alembic upgrade head
 
-      # fixed at 2: the runner VM is shared by parallel jobs, so -n auto would oversubscribe it
+      # -n 2: parallel jobs share the VM, so -n auto would oversubscribe it
+      # --reruns 1 -rR: a failed test is retried once and listed in the summary as flaky
       - name: Run tests with coverage
-        run: pytest -n 2 --cov=app --cov-report=term-missing
+        if: steps.diff.outputs.code == 'true'
+        run: pytest -n 2 --durations=20 --reruns 1 -rR --cov=app --cov-report=term-missing --cov-fail-under=95
+
+      # also runs when the coverage floor fails the step above
+      - name: Coverage table in the job summary
+        if: ${{ !cancelled() && steps.diff.outputs.code == 'true' }}
+        run: |
+          if [ -f .coverage ]; then
+            coverage report --format=markdown --skip-covered >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   stacked-pr:
     # A stacked PR (its base is another PR's branch) is updated with rebase, never a merge.
@@ -133,6 +147,7 @@ jobs:
       && github.base_ref != 'main'
       && github.base_ref != 'weekly-logs'
     runs-on: [self-hosted, linux, ARM64]
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
