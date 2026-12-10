@@ -4,6 +4,7 @@ import io
 import random
 import threading
 import time
+import warnings
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta, tzinfo
 from itertools import count
@@ -65,7 +66,11 @@ pytest_plugins = ["content_fixtures", "verification_fixtures"]
 
 
 def pytest_sessionfinish() -> None:
-    worker_db.drop()
+    """Drop the worker database; a failure only warns (see CONTRIBUTING)."""
+    try:
+        worker_db.drop()
+    except Exception as error:
+        warnings.warn(f"could not drop the worker database: {error}", stacklevel=1)
 
 
 @pytest.fixture(scope="session")
