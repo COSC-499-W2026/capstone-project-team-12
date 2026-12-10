@@ -88,7 +88,7 @@ jobs:
         run: |
           python -m venv "$RUNNER_TEMP/venv"
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/venv/bin/pip" install --cache-dir "$HOME/.cache/hunt-ci/pip" -r requirements-dev.txt
+          "$RUNNER_TEMP/venv/bin/pip" install --no-compile --cache-dir "$HOME/.cache/hunt-ci/pip" -r requirements-dev.txt
 
       - name: Ruff lint
         if: steps.diff.outputs.code == 'true'
