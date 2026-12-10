@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 20
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      # a fake key of at least 32 bytes, so PyJWT does not warn about a short key in every test
+      ACCESS_TOKEN_SECRET_KEY: ci-test-access-token-secret-key-32b
 
     services:
       postgres:
@@ -68,28 +70,25 @@ jobs:
             echo "Only docs/, README.md and CONTRIBUTING.md changed, so the backend checks were skipped." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Point DATABASE_URL at this job's Postgres
-        if: steps.diff.outputs.code == 'true'
-        run: |
-          echo "Postgres is on host port ${{ job.services.postgres.ports['5432'] }}"
-          echo "DATABASE_URL=postgresql+psycopg://hunt:hunt@localhost:${{ job.services.postgres.ports['5432'] }}/hunt_test" >> "$GITHUB_ENV"
-
       - name: Set up Python
         if: steps.diff.outputs.code == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
+      - name: Point DATABASE_URL at this job's Postgres
+        if: steps.diff.outputs.code == 'true'
+        run: |
+          echo "Postgres is on host port ${{ job.services.postgres.ports['5432'] }}"
+          echo "DATABASE_URL=postgresql+psycopg://hunt:hunt@localhost:${{ job.services.postgres.ports['5432'] }}/hunt_test" >> "$GITHUB_ENV"
+
       # only the pip download cache (on the runner's disk) is shared; the venv is per job
-      - name: Create a fresh venv
+      - name: Install dependencies into a fresh venv
         if: steps.diff.outputs.code == 'true'
         run: |
           python -m venv "$RUNNER_TEMP/venv"
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
-
-      - name: Install dependencies
-        if: steps.diff.outputs.code == 'true'
-        run: pip install --cache-dir "$HOME/.cache/hunt-ci/pip" -r requirements-dev.txt
+          "$RUNNER_TEMP/venv/bin/pip" install --cache-dir "$HOME/.cache/hunt-ci/pip" -r requirements-dev.txt
 
       - name: Ruff lint
         if: steps.diff.outputs.code == 'true'
@@ -113,17 +112,17 @@ jobs:
         if: steps.diff.outputs.code == 'true'
         run: python ../../utils/export_openapi.py
 
-      - name: Alembic upgrade
+      - name: Alembic upgrade and check (models match the migrations)
         if: steps.diff.outputs.code == 'true'
-        run: alembic upgrade head
-
-      - name: Alembic check (models match the migrations)
-        if: steps.diff.outputs.code == 'true'
-        run: alembic check
+        run: |
+          alembic upgrade head
+          alembic check
 
       - name: Migrations can be undone and redone
         if: steps.diff.outputs.code == 'true'
-        run: alembic downgrade base && alembic upgrade head
+        run: |
+          alembic downgrade base
+          alembic upgrade head
 
       # -n 2: parallel jobs share the VM, so -n auto would oversubscribe it
       # --reruns 1 -rR: a failed test is retried once and listed in the summary as flaky
