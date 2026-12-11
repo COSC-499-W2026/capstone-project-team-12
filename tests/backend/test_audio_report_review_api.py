@@ -8,7 +8,6 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -25,12 +24,9 @@ from app.models.enums import (
     Language,
     UserRole,
 )
-from app.models.game import GameSession
+from app.models.game import GameSession, SessionLocation
 
-VANCOUVER = ZoneInfo("America/Vancouver")
-NOW = datetime(2026, 12, 8, 12, 0, tzinfo=VANCOUVER)
-# app_calendar_date dates a report
-CLOCK = "app.engagement.streaks"
+NOW = datetime(2026, 12, 8, 20, 0, tzinfo=UTC)
 NO_REASONS = dict.fromkeys(AudioReportReason, 0)
 
 
@@ -48,33 +44,25 @@ def listed(
 
 
 def test_reports_of_one_clip_are_listed_together(
-    db: Session,
-    client: TestClient,
-    auth_headers: Callable[[User], dict[str, str]],
-    navigating_game: Callable[..., Any],
+    make_game_session: Callable[..., GameSession],
+    make_session_location: Callable[..., SessionLocation],
     make_location: Callable[..., Location],
+    make_audio_report: Callable[..., AudioReport],
+    make_feedback_report: Callable[..., AudioReport],
     listed: Callable[..., Response],
 ) -> None:
     location = make_location()
-    played = [navigating_game(NOW, CLOCK, location_id=location.id) for _ in range(3)]
-    games = [game for game, _ in played]
+    played = [
+        make_session_location(make_game_session(), 1, location_id=location.id) for _ in range(2)
+    ]
     # every game drawn at the location plays the same recording of its clue
-    recording = {row.audio_asset_id for _, row in played}
-
-    def report(game: GameSession, clip: str, reason: str, **body: Any) -> None:
-        # a clue report names the location the app saw: each game is at its first, unshuffled
-        seen = {"position": 1, "shuffles_used": 0} if clip == "clue" else {}
-        response = client.post(
-            f"/api/v1/games/{game.id}/audio-report",
-            headers=auth_headers(db.get_one(User, game.student_id)),
-            json={"clip": clip, "reason": reason, **seen, **body},
-        )
-        assert response.status_code == HTTPStatus.CREATED, response.text
-
+    [audio_asset_id] = {row.audio_asset_id for row in played}
     # two students report the same clue, a third a feedback phrase
-    report(games[0], "clue", AudioReportReason.CANNOT_HEAR)
-    report(games[1], "clue", AudioReportReason.WRONG_CONTENT, note="It says another room")
-    report(games[2], FeedbackCode.VERIFY_NO_MATCH, AudioReportReason.DOES_NOT_PLAY)
+    make_audio_report(played[0], reason=AudioReportReason.CANNOT_HEAR)
+    make_audio_report(
+        played[1], reason=AudioReportReason.WRONG_CONTENT, note="It says another room"
+    )
+    make_feedback_report(reason=AudioReportReason.DOES_NOT_PLAY)
 
     response = listed()
 
@@ -84,7 +72,6 @@ def test_reports_of_one_clip_are_listed_together(
     clue, phrase = page["items"]
     reported_at = clue.pop("first_reported_at"), clue.pop("last_reported_at")
     assert all(time.endswith("Z") for time in reported_at)
-    [audio_asset_id] = recording
     assert clue == {
         "clip": {
             "kind": "clue",
@@ -112,10 +99,10 @@ def test_reports_of_one_clip_are_listed_together(
 def test_the_newest_20_notes_come_newest_first_and_times_span_the_reports(
     make_feedback_report: Callable[..., AudioReport], listed: Callable[..., Response]
 ) -> None:
-    start = datetime(2026, 12, 8, 20, 0, tzinfo=UTC)
     for minute in range(21):
-        make_feedback_report(note=f"Note {minute}", created_at=start + timedelta(minutes=minute))
-    make_feedback_report(created_at=start + timedelta(hours=2))  # no note
+        make_feedback_report(note=f"Note {minute}", created_at=NOW + timedelta(minutes=minute))
+    # no note
+    make_feedback_report(created_at=NOW + timedelta(hours=2))
 
     [group] = listed().json()["items"]
 

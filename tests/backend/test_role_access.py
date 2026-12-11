@@ -192,9 +192,9 @@ def test_staff_accounts(
     assistant = make_user()
     make_class_staff(make_class(), assistant, role=ClassStaffRole.ASSISTANT)
 
-    assert post("/teacher", make_user(role=UserRole.STAFF)).status_code == 200
+    assert post("/teacher", make_user(role=UserRole.STAFF)).status_code == HTTPStatus.OK
     for refused in (make_user(), assistant, make_user(role=UserRole.ADMIN)):
-        assert_error(post("/teacher", refused), 403, ErrorCode.FORBIDDEN_ROLE)
+        assert_error(post("/teacher", refused), HTTPStatus.FORBIDDEN, ErrorCode.FORBIDDEN_ROLE)
 
 
 @pytest.mark.parametrize(

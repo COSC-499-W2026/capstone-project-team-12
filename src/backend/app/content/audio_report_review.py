@@ -33,7 +33,8 @@ from app.models.enums import (
 # what makes reports the same clip; the order of the unique key on audio_reports
 _CLIP = (AudioReport.audio_asset_id, AudioReport.feedback_code, AudioReport.language)
 _REASONS = tuple(AudioReportReason)
-NOTES_SHOWN = 20  # per clip, so a clip a whole class reports doesn't carry every note
+# per clip, so a clip a whole class reports doesn't carry every note
+NOTES_SHOWN = 20
 
 
 class ClueClip(BaseModel):
@@ -89,8 +90,10 @@ def list_audio_reports(
     matching = [AudioReport.status == status]
     if language is not None:
         matching.append(AudioReport.language == language)
+    # the clips alone: counting them needs none of the aggregates
+    clips = select(*_CLIP).where(*matching).group_by(*_CLIP).subquery()
+    total = db.execute(select(func.count()).select_from(clips)).scalar_one()
     groups = _groups(matching, show_notes)
-    total = db.execute(select(func.count()).select_from(groups)).scalar_one()
     rows = db.execute(
         select(groups, Clue.location_id, Location.room_number, Clue.difficulty)
         .select_from(groups)
