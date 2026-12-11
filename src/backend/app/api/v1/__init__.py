@@ -6,6 +6,7 @@ from fastapi import APIRouter
 
 from app.api.body_limit import document_body_limit
 from app.api.v1.admin import admin_router
+from app.api.v1.audio_reports import game_audio_reports_router
 from app.api.v1.auth import auth_router
 from app.api.v1.class_invitations import teacher_class_invitations_router
 from app.api.v1.class_reports import leaderboard_router, teacher_reports_router
@@ -43,6 +44,7 @@ for router in (
     content_router,
     email_links_router,
     games_router,
+    game_audio_reports_router,
     me_router,
     me_engagement_router,
     invitations_router,
