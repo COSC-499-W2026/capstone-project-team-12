@@ -1,4 +1,4 @@
-# Milestone Receipts (Team 12)
+# Milestone 1 Receipts (Team 12)
 
 > **Frontend:** Our current frontend is a demo only and is not merged into `main`. There are no Frontend receipts for this milestone. All receipts below are Data Modeling and Integrity plus Backend.
 
