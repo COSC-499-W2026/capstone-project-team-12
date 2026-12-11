@@ -36,14 +36,9 @@ for those URLs directly; they are not part of this interface. If AudioService fi
 
 `Language` and `Difficulty` are defined in app.models.enums and re-exported here.
 
-`save_audio_report`: save a student's audio problem report (A29), which game puts together; see
-app.content.audio_reports.
-
-`list_audio_reports` and `AudioReportGroup`: the reports by clip for staff; see
-app.content.audio_report_review.
-
-`resolve_audio_reports` and `ClipToResolve`: a content manager resolves a clip's open reports;
-see app.content.audio_report_review.
+Audio problem reports (A29): `save_audio_report` saves the report game puts together
+(app.content.audio_reports); `list_audio_reports` and `resolve_audio_reports` list and resolve
+them by clip (app.content.audio_report_review).
 """
 
 from app.content.audio_report_review import (

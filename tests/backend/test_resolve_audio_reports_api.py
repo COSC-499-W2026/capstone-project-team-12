@@ -6,7 +6,6 @@ from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from typing import Any
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,9 +19,6 @@ from app.models.accounts import User
 from app.models.content import AudioReport
 from app.models.enums import AudioReportStatus, FeedbackCode, Language, UserRole
 
-NOW = datetime(2026, 12, 8, 12, 0, tzinfo=ZoneInfo("America/Vancouver"))
-# app_calendar_date dates a report
-CLOCK = "app.engagement.streaks"
 OPEN, RESOLVED = AudioReportStatus.OPEN, AudioReportStatus.RESOLVED
 
 
@@ -45,6 +41,7 @@ def test_resolving_a_recording_resolves_its_open_reports_of_every_day_and_studen
     make_audio_report: Callable[..., AudioReport],
     content_manager: User,
     resolve: Callable[..., Response],
+    transaction_calls: list[str],
 ) -> None:
     today = make_audio_report()
     recording = today.audio_asset_id
@@ -58,11 +55,13 @@ def test_resolving_a_recording_resolves_its_open_reports_of_every_day_and_studen
         audio_asset_id=recording, status=RESOLVED, resolved_by=other_manager.id, resolved_at=earlier
     )
     other_clip = make_audio_report()
+    transaction_calls.clear()
 
     response = resolve({"audio_asset_id": str(recording)})
 
     assert response.status_code == HTTPStatus.OK, response.text
     assert response.json() == {"resolved": 2}
+    assert transaction_calls.count("commit") == 1
     for report in (today, yesterday, already, other_clip):
         db.refresh(report)
     for report in (today, yesterday):
@@ -168,13 +167,16 @@ def test_a_clip_without_reports_is_not_found(
     make_feedback_report: Callable[..., AudioReport],
     resolve: Callable[..., Response],
     assert_error: Callable[..., None],
+    transaction_calls: list[str],
     body: dict[str, str],
 ) -> None:
     recording = str(make_audio_report().audio_asset_id)
     make_feedback_report()
     sent = {key: recording if value == "RECORDING" else value for key, value in body.items()}
+    transaction_calls.clear()
 
     assert_error(resolve(sent), HTTPStatus.NOT_FOUND, ErrorCode.NOT_FOUND)
+    assert "commit" not in transaction_calls
 
 
 @pytest.mark.parametrize(
@@ -204,11 +206,11 @@ def test_a_student_who_reported_today_still_cannot_report_again(
     db: Session,
     client: TestClient,
     auth_headers: Callable[[User], dict[str, str]],
-    navigating_game: Callable[..., Any],
+    reporting_game: Callable[..., Any],
     resolve: Callable[..., Response],
     assert_error: Callable[..., None],
 ) -> None:
-    game, row = navigating_game(NOW, CLOCK)
+    game, row = reporting_game()
     headers = auth_headers(db.get_one(User, game.student_id))
 
     def report() -> Response:
