@@ -39,11 +39,7 @@ for those URLs directly; they are not part of this interface. If AudioService fi
 `save_audio_report`: save a student's audio problem report (A29), which game puts together; see
 app.content.audio_reports.
 
-`list_audio_reports` gives content managers the reports in one status (and language) by clip,
-most reported first, a page at a time: each `AudioReportGroup` has the clip (a clue recording
-with its location's id, room number and difficulty, or a feedback phrase and language), the
-count, a count per reason and the notes. Room numbers are answers, so the list is for content
-managers only and never for a student. Read-only, no lock. The code is in
+`list_audio_reports` and `AudioReportGroup`: the reports by clip for staff; see
 app.content.audio_report_review.
 """
 

@@ -21,6 +21,7 @@ from app.accounts.interface import (
     require_admin,
     require_class_role,
     require_player,
+    require_staff,
 )
 from app.api.v1.clue_plays import clue_plays_router
 from app.api.v1.games import games_router
@@ -47,6 +48,11 @@ def class_staff_only() -> None:
 
 @router.post("/owner/{class_id}", dependencies=[Depends(require_class_role(ClassStaffRole.OWNER))])
 def class_owner_only() -> None:
+    return None
+
+
+@router.post("/teacher", dependencies=[Depends(require_staff)])
+def staff_accounts_only() -> None:
     return None
 
 
@@ -172,6 +178,23 @@ def test_an_unknown_class_is_not_found(
     assert_error: Callable[..., None],
 ) -> None:
     assert_error(post(f"/staff/{uuid4()}", make_user()), 404, ErrorCode.NOT_FOUND)
+
+
+def test_staff_accounts(
+    post: Callable[..., Response],
+    make_user: Callable[..., User],
+    make_class: Callable[..., Class],
+    make_class_staff: Callable[..., ClassStaff],
+    assert_error: Callable[..., None],
+) -> None:
+    # a TA is a student account, so the staff routes (e.g. the content lists, which name the
+    # answers) refuse one
+    assistant = make_user()
+    make_class_staff(make_class(), assistant, role=ClassStaffRole.ASSISTANT)
+
+    assert post("/teacher", make_user(role=UserRole.STAFF)).status_code == 200
+    for refused in (make_user(), assistant, make_user(role=UserRole.ADMIN)):
+        assert_error(post("/teacher", refused), 403, ErrorCode.FORBIDDEN_ROLE)
 
 
 @pytest.mark.parametrize(

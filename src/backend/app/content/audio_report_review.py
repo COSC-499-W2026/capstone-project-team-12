@@ -1,15 +1,11 @@
-"""Review audio problem reports (A29; proposed DFD process 5.7, not drawn yet): content managers
-list the reports by clip, with counts, reasons and notes (D4).
+"""Review audio problem reports (A29; proposed DFD process 5.7, not drawn yet): staff list the
+reports by clip, with counts and reasons (D4); only content managers also get the notes.
 
 A clip is a clue recording (`audio_asset_id`) or a feedback phrase in one language
 (`feedback_code` and `language`), as a report names it. A clue clip carries its location's id,
-room number and difficulty, so the content manager can find the recording to replace; this list
-is for content managers only, because room numbers are the game's answers. Reporters are never
-named: the spec lists counts, reasons and notes only.
-
-Proposed, not in the spec (team to confirm): `open` is the default status; the clips with the
-most reports come first, then the most recently reported; notes are newest first, with reports
-without a note left out of them; the list is paged (it grows as reports pile up over days).
+room number and difficulty, so the recording to replace can be found; room numbers are the
+game's answers, so the list is for staff and never for a student. Notes are the students' own
+words and may name someone, so they are for content managers only. Reporters are never named.
 
 Read-only: two queries (the page and the number of clips), no lock, never flushes or commits.
 """
@@ -37,6 +33,7 @@ from app.models.enums import (
 # what makes reports the same clip; the order of the unique key on audio_reports
 _CLIP = (AudioReport.audio_asset_id, AudioReport.feedback_code, AudioReport.language)
 _REASONS = tuple(AudioReportReason)
+NOTES_SHOWN = 20  # per clip, so a clip a whole class reports doesn't carry every note
 
 
 class ClueClip(BaseModel):
@@ -64,7 +61,11 @@ class AudioReportGroup(BaseModel):
     clip: Annotated[ClueClip | FeedbackClip, Field(discriminator="kind")]
     count: int = Field(description="How many reports")
     reasons: dict[AudioReportReason, int] = Field(description="How many reports give each reason")
-    notes: list[str] = Field(description="The students' notes, newest first")
+    notes: list[str] | None = Field(
+        description=f"The newest {NOTES_SHOWN} notes, newest first; null for staff without"
+        " content rights"
+    )
+    note_count: int = Field(description="How many of the reports have a note")
     first_reported_at: datetime
     last_reported_at: datetime
 
@@ -75,11 +76,12 @@ def list_audio_reports(
     limit: int,
     db: Session,
     *,
+    show_notes: bool,
     language: Language | None = None,
 ) -> tuple[list[AudioReportGroup], int]:
     """Up to `limit` clips after the first `offset` that have reports in `status` (and in
     `language`, when given), each with its reports in that status counted, and the number of
-    such clips on every page.
+    such clips on every page. Notes are read only with `show_notes` (null otherwise).
 
     Ordered by count, most first, then by the last report, newest first; the clip breaks ties,
     so pages don't overlap. An offset past the end gives no items.
@@ -87,8 +89,8 @@ def list_audio_reports(
     matching = [AudioReport.status == status]
     if language is not None:
         matching.append(AudioReport.language == language)
-    groups = _groups(matching)
-    total = db.scalar(select(func.count()).select_from(groups))
+    groups = _groups(matching, show_notes)
+    total = db.execute(select(func.count()).select_from(groups)).scalar_one()
     rows = db.execute(
         select(groups, Clue.location_id, Location.room_number, Clue.difficulty)
         .select_from(groups)
@@ -103,14 +105,17 @@ def list_audio_reports(
         .offset(offset)
         .limit(limit)
     ).mappings()
-    return [_group(row) for row in rows], total or 0
+    return [_group(row, show_notes) for row in rows], total
 
 
-def _groups(matching: Sequence[ColumnElement[bool]]) -> Subquery:
-    """One row per clip of the matching reports: the count, a count per reason, the notes and
-    the first and last report times."""
+def _groups(matching: Sequence[ColumnElement[bool]], show_notes: bool) -> Subquery:
+    """One row per clip of the matching reports: the count, a count per reason, the number of
+    notes (and the newest notes, with `show_notes`) and the first and last report times."""
     created = AudioReport.created_at
-    notes = func.array_agg(aggregate_order_by(AudioReport.note, created.desc()))
+    notes = []
+    if show_notes:
+        newest = func.array_agg(aggregate_order_by(AudioReport.note, created.desc()))
+        notes = [newest.filter(AudioReport.note.is_not(None))[1:NOTES_SHOWN].label("notes")]
     return (
         select(
             *_CLIP,
@@ -119,7 +124,8 @@ def _groups(matching: Sequence[ColumnElement[bool]]) -> Subquery:
                 func.count().filter(AudioReport.reason == reason).label(reason)
                 for reason in _REASONS
             ),
-            notes.filter(AudioReport.note.is_not(None)).label("notes"),
+            func.count(AudioReport.note).label("note_count"),
+            *notes,
             func.min(created).label("first_reported_at"),
             func.max(created).label("last_reported_at"),
         )
@@ -129,7 +135,7 @@ def _groups(matching: Sequence[ColumnElement[bool]]) -> Subquery:
     )
 
 
-def _group(row: RowMapping) -> AudioReportGroup:
+def _group(row: RowMapping, show_notes: bool) -> AudioReportGroup:
     clip: ClueClip | FeedbackClip
     if row["feedback_code"] is None:
         clip = ClueClip(
@@ -146,7 +152,8 @@ def _group(row: RowMapping) -> AudioReportGroup:
         count=row["reports"],
         reasons={reason: row[reason] for reason in _REASONS},
         # array_agg over no rows (no report of the clip has a note) is NULL
-        notes=row["notes"] or [],
+        notes=(row["notes"] or []) if show_notes else None,
+        note_count=row["note_count"],
         first_reported_at=row["first_reported_at"],
         last_reported_at=row["last_reported_at"],
     )

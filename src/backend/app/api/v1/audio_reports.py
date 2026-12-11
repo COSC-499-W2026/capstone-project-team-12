@@ -1,8 +1,8 @@
 """Audio problem reports (A29): a student reports the clue or feedback audio that just played,
-and content managers list the reports by clip.
+and staff list the reports by clip.
 
 A report isn't a game action, so it doesn't go through `play`. The list is under /content, for
-content managers only: it names clue clips by room number.
+staff only: it names clue clips by room number. Only content managers get the students' notes.
 """
 
 from datetime import date
@@ -23,9 +23,9 @@ from pydantic import (
 )
 from sqlalchemy.orm import Session
 
-from app.accounts.interface import require_player
+from app.accounts.interface import get_current_user, require_player
 from app.api.pagination import Page, PageParams, page_params
-from app.api.v1.content import ACCESS_ERRORS, CONTENT_MANAGER
+from app.api.v1.content import ACCESS_ERRORS, STAFF
 from app.content.interface import (
     CLUE,
     AudioClip,
@@ -136,11 +136,12 @@ class AudioReportGroupPage(Page[AudioReportGroup]):
     "",
     operation_id="listAudioReports",
     summary="List audio problem reports by clip",
-    dependencies=CONTENT_MANAGER,
+    dependencies=STAFF,
     # NOT_AUTHENTICATED; FORBIDDEN_ROLE, ACCOUNT_DISABLED
     responses=error_responses(*ACCESS_ERRORS),
 )
 def get_audio_reports(
+    user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
     params: Annotated[PageParams, Depends(page_params)],
     status: Annotated[
@@ -150,14 +151,15 @@ def get_audio_reports(
 ) -> AudioReportGroupPage:
     """The reports by clip: a clue recording (with its location's id, room number and
     difficulty) or a feedback phrase in one language, each with its count, a count per reason
-    and the students' notes (newest first). Who reported is never shown.
+    and the number of notes. Who reported is never shown.
 
-    Open reports unless `status` says otherwise. The clips with the most reports come first,
-    then the most recently reported. Paged with page and page_size (default 20, at most 100); a
-    page past the end has no items. Content managers only: 403 FORBIDDEN_ROLE for other staff,
-    students (TAs included) and admins.
+    Any staff account; only content managers get the newest notes (`notes` is null for others).
+    Open reports unless `status` says otherwise, the most reported clips first, then the most
+    recently reported. Paged with page and page_size (default 20, at most 100). 403
+    FORBIDDEN_ROLE for students (TAs included: room numbers are the answers) and admins.
     """
+    notes = user.can_manage_content
     items, total = list_audio_reports(
-        status, params.offset, params.page_size, db, language=language
+        status, params.offset, params.page_size, db, show_notes=notes, language=language
     )
     return AudioReportGroupPage.of(items, params, total)
