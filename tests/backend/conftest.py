@@ -4,6 +4,7 @@ import io
 import random
 import threading
 import time
+import warnings
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta, tzinfo
 from itertools import count
@@ -14,6 +15,9 @@ from uuid import UUID, uuid4
 
 import av
 import pytest
+
+# must come before any app import: app.db builds its engine from the settings at import time
+import worker_db
 from fastapi.testclient import TestClient
 from gps_replay import Api, Step, replay
 from httpx2 import Response
@@ -59,6 +63,14 @@ if TYPE_CHECKING:  # only for the annotation, so pytest_plugins below still impo
 
 # game content and photo test fixtures; importing them here would skip assert rewriting
 pytest_plugins = ["content_fixtures", "verification_fixtures"]
+
+
+def pytest_sessionfinish() -> None:
+    """Drop the worker database; a failure only warns (see CONTRIBUTING)."""
+    try:
+        worker_db.drop()
+    except Exception as error:
+        warnings.warn(f"could not drop the worker database: {error}", stacklevel=1)
 
 
 @pytest.fixture(scope="session")
