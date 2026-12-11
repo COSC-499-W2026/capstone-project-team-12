@@ -93,24 +93,25 @@ def load_game(student_id: UUID, game_id: UUID, db: Session) -> GameSession:
     return game
 
 
-def expire_if_idle(game: GameSession, db: Session) -> None:
+def expire_if_idle(game: GameSession, db: Session) -> bool:
     """Expire the loaded game if it is open and has been idle for the limit, then reload it.
 
-    Every game action uses it through lock_open_game, including quit. The expiry is written
-    with an UPDATE; doesn't commit.
+    True if this call ended it. Every game action uses it through lock_open_game, including quit.
+    The expiry is written with an UPDATE; doesn't commit.
     """
     now, limit = datetime.now(UTC), session_idle_limit()
     if game.state not in OPEN_SESSION_STATES or not is_idle(game, now, limit):
-        return
+        return False
     # the idle condition is checked again in the UPDATE, so a game another request has just
     # played isn't expired
     where = [GameSession.id == game.id, idle_condition(now, limit)]
-    abandon_sessions(
+    ended = abandon_sessions(
         SessionEndReason.EXPIRED, where, db, ended_at=GameSession.last_activity_at + limit
     )
     # reload even if this UPDATE changed nothing: the expire job or a quit may have ended the
     # game in the meantime, and the loaded copy would still say active or paused
     db.refresh(game)
+    return bool(ended)
 
 
 def status_of(game: GameSession, db: Session) -> GameStatus:

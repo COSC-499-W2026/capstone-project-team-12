@@ -52,6 +52,8 @@ def clue_play(
     another student's game. 403 FORBIDDEN_ROLE or ACCOUNT_DISABLED.
     """
     plays = play(
+        user.id,
+        game_id,
         lambda: record_clue_play(user.id, game_id, request.position, request.shuffles_used, db),
         db,
     )

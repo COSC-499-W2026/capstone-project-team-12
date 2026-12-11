@@ -76,6 +76,26 @@ class PendingAttempt:
     attempt_no: int
 
 
+def key_was_used(game_id: UUID, key: str, db: Session) -> bool:
+    """Whether an upload of this game already used the Idempotency-Key, finished or not.
+
+    Doesn't lock or write: only to tell a possible replay from a new upload.
+    """
+    return (
+        db.scalar(
+            select(PhotoAttempt.id)
+            .join(SessionLocation, SessionLocation.id == PhotoAttempt.session_location_id)
+            .where(
+                SessionLocation.session_id == game_id,
+                PhotoAttempt.idempotency_key == key,
+                PhotoAttempt.status != PhotoAttemptStatus.ERROR,
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
 def find_replay(game_id: UUID, key: str, content_sha256: str, db: Session) -> PhotoAttempt | None:
     """The finished attempt this upload repeats, or None if it is a new upload.
 

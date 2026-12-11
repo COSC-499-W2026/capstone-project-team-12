@@ -44,8 +44,7 @@ def shuffle_game(student_id: UUID, game_id: UUID, shuffles_used: int, db: Sessio
     max_shuffles_per_session (2): 409 SHUFFLE_LIMIT_REACHED. A paused game can't be shuffled:
     409 SESSION_NOT_ACTIVE (the student resumes first). NOT_ENOUGH_CONTENT if there aren't
     enough eligible locations left that the game hasn't had; the shuffle isn't used up. The same
-    lookup errors as pause_game. lock_open_game can expire an idle game before raising, and the
-    caller commits that 409. A shuffle is a game action, so it sets last_activity_at. Flushed;
+    lookup errors as pause_game. A shuffle is a game action, so it sets last_activity_at. Flushed;
     doesn't commit.
     """
     game = lock_open_game(student_id, game_id, db)

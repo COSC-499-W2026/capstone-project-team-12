@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.game.arrival import confirm_arrival
 from app.game.clue_plays import record_clue_play
-from app.game.control import pause_game, quit_game, reset_game, resume_game
+from app.game.control import expire_game_if_idle, pause_game, quit_game, reset_game, resume_game
 from app.game.current_location import CurrentLocation, Stage, get_current_location
 from app.game.export import list_games_for_export
 from app.game.history import list_history
@@ -24,6 +24,7 @@ from app.game.photo import (
     PhotoUpload,
     begin_photo,
     finish_photo,
+    photo_key_used,
     read_photo_sign,
     release_photo,
 )
@@ -58,6 +59,7 @@ __all__ = [
     "begin_photo",
     "clear_positions",
     "confirm_arrival",
+    "expire_game_if_idle",
     "expire_idle_sessions",
     "find_current_game",
     "finish_photo",
@@ -69,6 +71,7 @@ __all__ = [
     "list_games_for_export",
     "list_history",
     "pause_game",
+    "photo_key_used",
     "process_ping",
     "quit_game",
     "read_photo_sign",

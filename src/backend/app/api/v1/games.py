@@ -214,7 +214,7 @@ def current_location(
         # the last location was skipped, so the game is over: its summary, in this transaction
         return get_summary(user.id, game_id, db) if isinstance(found, GameStatus) else found
 
-    result = play(current_or_summary, db)
+    result = play(user.id, game_id, current_or_summary, db)
     if isinstance(result, GameSummary):
         return summary_response(result)
     return CurrentLocationResponse.model_validate(result, from_attributes=True)
@@ -277,7 +277,7 @@ def navigation_ping(
     for a disabled account.
     """
     ping = Ping(request.lat, request.lng, request.accuracy_m)
-    outcome = play(lambda: process_ping(user.id, game_id, ping, db), db)
+    outcome = play(user.id, game_id, lambda: process_ping(user.id, game_id, ping, db), db)
     return PingResponse(
         trend=outcome.trend,
         can_confirm=outcome.can_confirm,
@@ -326,6 +326,8 @@ def navigation_confirm_arrival(
     game or no recording. 403 FORBIDDEN_ROLE or ACCOUNT_DISABLED.
     """
     arrival = play(
+        user.id,
+        game_id,
         lambda: confirm_arrival(user.id, game_id, request.override_reason, request.position, db),
         db,
     )
@@ -360,7 +362,7 @@ def pause(
     expiry limit, which is expired. 404 NOT_FOUND for another student's game. 403 FORBIDDEN_ROLE
     for an admin, ACCOUNT_DISABLED for a disabled account.
     """
-    paused = play(lambda: pause_game(user.id, game_id, db), db)
+    paused = play(user.id, game_id, lambda: pause_game(user.id, game_id, db), db)
     return PausedGameResponse(**asdict(paused.status), expires_at=paused.expires_at)
 
 
@@ -384,7 +386,7 @@ def resume(
     SESSION_NOT_ACTIVE, the same as a completed or abandoned game. 404 NOT_FOUND for another
     student's game. 403 FORBIDDEN_ROLE for an admin, ACCOUNT_DISABLED for a disabled account.
     """
-    status = play(lambda: resume_game(user.id, game_id, db), db)
+    status = play(user.id, game_id, lambda: resume_game(user.id, game_id, db), db)
     return GameStatusResponse.model_validate(status, from_attributes=True)
 
 
@@ -416,7 +418,7 @@ def quit_the_game(
         quit_game(user.id, game_id, db)
         return get_summary(user.id, game_id, db)
 
-    return summary_response(play(quit_and_summarize, db))
+    return summary_response(play(user.id, game_id, quit_and_summarize, db))
 
 
 @games_router.post(
@@ -446,7 +448,7 @@ def reset(
     clue has no recording. 403 FORBIDDEN_ROLE for an admin, ACCOUNT_DISABLED for a disabled
     account.
     """
-    started = play(lambda: reset_game(user.id, game_id, db), db)
+    started = play(user.id, game_id, lambda: reset_game(user.id, game_id, db), db)
     return StartGameResponse.model_validate(started, from_attributes=True)
 
 
@@ -489,5 +491,7 @@ def shuffle(
     clue has no recording. 403 FORBIDDEN_ROLE for an admin, ACCOUNT_DISABLED for a disabled
     account.
     """
-    shuffled = play(lambda: shuffle_game(user.id, game_id, request.shuffles_used, db), db)
+    shuffled = play(
+        user.id, game_id, lambda: shuffle_game(user.id, game_id, request.shuffles_used, db), db
+    )
     return ShuffledGameResponse(**asdict(shuffled.status), clue_audio_url=shuffled.clue_audio_url)
