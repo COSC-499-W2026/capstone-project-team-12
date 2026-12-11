@@ -359,7 +359,9 @@ def test_challenge_master_unlocks_only_once_at_ten_completions(
     assert french_badge["progress"] == {"current": 1, "required": 10}
 
 
+@pytest.mark.parametrize("shrink_pool", [False, True])
 def test_campus_master_requires_every_playable_location_in_one_language(
+    shrink_pool: bool,
     monkeypatch: pytest.MonkeyPatch,
     client: TestClient,
     db: Session,
@@ -456,9 +458,17 @@ def test_campus_master_requires_every_playable_location_in_one_language(
     assert almost["progress"] == {"current": 4, "required": 5}
     assert almost["unlocked"] is False
 
-    assert key in score(student, second_building[1].id)
-    assert key not in score(student, second_building[1].id)
+    if shrink_pool:
+        second_building[1].is_active = False
+        db.flush()
+        required = 3
+    else:
+        assert key in score(student, second_building[1].id)
+        assert key not in score(student, second_building[1].id)
+        required = 5
     earned = _badge(_items(client, student, auth_headers), key)
     assert earned["unlocked"] is True
-    assert earned["progress"] == {"current": 5, "required": 5}
+    assert earned["progress"] == {"current": required, "required": required}
+    assert earned["unlocked_at"] is not None
+    assert _badge(_items(client, student, auth_headers), key) == earned
     assert _badge(_items(client, student, auth_headers, Language.FR), key)["unlocked"] is False

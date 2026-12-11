@@ -94,7 +94,7 @@ def eligible_location_buildings_by_difficulty(
 
     rows = db.execute(_drawable(language, None, Clue.difficulty, Location.id, _BUILDING))
     for difficulty, location_id, code in rows:
-        buildings.setdefault(difficulty, {})[location_id] = code
+        buildings.setdefault(Difficulty(difficulty), {})[location_id] = code
     return buildings
 
 

@@ -12,6 +12,7 @@ from app.content.interface import buildings_with_capacity, eligible_location_bui
 from app.models.engagement import Achievement, PointsLedger, UserAchievement
 from app.models.enums import Difficulty, Language, LocationStatus, PointsSourceType, SkipReason
 from app.models.game import GameSession, SessionLocation
+from app.services.locks import lock_user
 
 
 def _challenging_completion_count(student_id: UUID, language: str, db: Session) -> int:
@@ -220,6 +221,27 @@ def unlock_streak_badges(
     return tuple(sorted(unlocked))
 
 
+def _reconcile_campus_master(
+    student_id: UUID, achievement_id: UUID, language: Language, db: Session
+) -> UserAchievement:
+    """Record an earned badge when a change to drawable content completes the pool."""
+    lock_user(student_id, db)
+    unlock = db.scalar(
+        select(UserAchievement).where(
+            UserAchievement.user_id == student_id,
+            UserAchievement.achievement_id == achievement_id,
+            UserAchievement.language == language,
+        )
+    )
+    if unlock is None:
+        unlock = UserAchievement(
+            user_id=student_id, achievement_id=achievement_id, language=language
+        )
+        db.add(unlock)
+        db.flush()
+    return unlock
+
+
 @dataclass(frozen=True)
 class AchievementProgress:
     """Progress toward a measurable achievement."""
@@ -249,7 +271,9 @@ def list_unlocked_achievements(
     """List active achievements and previously earned inactive achievements.
 
     Includes language-specific and global achievements. An achievement
-    is unlocked only when a matching UserAchievement record exists.
+    is unlocked only when a matching UserAchievement record exists. Campus Master
+    is reconciled here because its drawable pool can shrink between games.
+    The caller owns the transaction.
     """
     definitions = db.scalars(select(Achievement).order_by(Achievement.achievement_key)).all()
 
@@ -292,6 +316,8 @@ def list_unlocked_achievements(
             current, required = _campus_progress(student_id, language, db)
             if required > 0:
                 progress = AchievementProgress(current=current, required=required)
+                if current == required and unlock is None:
+                    unlock = _reconcile_campus_master(student_id, achievement.id, language, db)
         threshold = condition.get("threshold")
         if type(threshold) is int and threshold > 0:
             if condition.get("type") == "locations_completed":
