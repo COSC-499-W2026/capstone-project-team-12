@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 
 from sqlalchemy import create_engine, text
@@ -43,17 +44,24 @@ def _setup(worker: str) -> URL:
         raise RuntimeError(f"worker database name is over {MAX_DB_NAME_BYTES} bytes: {name}")
     url = base.set(database=name)
     _recreate(url, create=True)
-    os.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)
-    get_settings.cache_clear()
-    # own process: alembic's logging config would disable loggers the tests read
-    result = subprocess.run(
-        [sys.executable, "-m", "alembic", "upgrade", "head"],
-        cwd=BACKEND_DIR,
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"alembic upgrade head failed on {url.database}:\n{result.stderr}")
+    try:
+        os.environ["DATABASE_URL"] = url.render_as_string(hide_password=False)
+        get_settings.cache_clear()
+        # own process: alembic's logging config would disable loggers the tests read
+        result = subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            cwd=BACKEND_DIR,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"alembic upgrade head failed on {url.database}:\n{result.stderr}")
+    except BaseException:
+        try:
+            _recreate(url, create=False)
+        except Exception as error:
+            warnings.warn(f"could not drop {url.database}: {error}", stacklevel=2)
+        raise
     return url
 
 
