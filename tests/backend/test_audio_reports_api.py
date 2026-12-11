@@ -3,10 +3,8 @@ and when it is refused is tested in test_record_audio_report.py."""
 
 from collections.abc import Callable
 from datetime import datetime
-from functools import partial
 from http import HTTPStatus
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -19,14 +17,6 @@ from app.models.accounts import User
 from app.models.content import AudioReport
 from app.models.enums import AudioReportReason
 from app.models.game import GameSession
-
-NOW = datetime(2026, 12, 8, 12, 0, tzinfo=ZoneInfo("America/Vancouver"))
-
-
-@pytest.fixture
-def playing(navigating_game: Callable[..., Any]) -> Callable[..., Any]:
-    """An active game at its first location; the report clock is frozen at NOW."""
-    return partial(navigating_game, NOW, "app.engagement.streaks")
 
 
 @pytest.fixture
@@ -58,19 +48,24 @@ def saved_reports(db: Session, game: GameSession) -> list[AudioReport]:
 
 @pytest.mark.parametrize("clip", ["clue", "VERIFY_NO_MATCH"])
 def test_a_report_is_created(
-    db: Session, playing: Callable[..., Any], report: Callable[..., Response], clip: str
+    db: Session,
+    reporting_game: Callable[..., Any],
+    report_time: datetime,
+    report: Callable[..., Response],
+    clip: str,
 ) -> None:
-    game, _ = playing()
+    game, _ = reporting_game()
 
     response = report(game, clip, reason="wrong_content")
 
     assert response.status_code == HTTPStatus.CREATED, response.text
+    db.rollback()  # the route committed: this only undoes what was not
     [saved] = saved_reports(db, game)
     assert response.json() == {
         "id": str(saved.id),
         "clip": clip,
         "reason": "wrong_content",
-        "report_date": "2026-12-08",
+        "report_date": report_time.date().isoformat(),
     }
 
 
@@ -85,12 +80,12 @@ def test_a_report_is_created(
 )
 def test_the_note_is_saved_trimmed(
     db: Session,
-    playing: Callable[..., Any],
+    reporting_game: Callable[..., Any],
     report: Callable[..., Response],
     note: str,
     saved_note: str | None,
 ) -> None:
-    game, _ = playing()
+    game, _ = reporting_game()
 
     assert report(game, note=note).status_code == HTTPStatus.CREATED
 
@@ -99,12 +94,14 @@ def test_the_note_is_saved_trimmed(
 
 
 def test_a_refused_report_is_a_conflict(
-    playing: Callable[..., Any],
+    reporting_game: Callable[..., Any],
     report: Callable[..., Response],
     assert_error: Callable[..., None],
+    transaction_calls: list[str],
 ) -> None:
-    game, _ = playing()
+    game, _ = reporting_game()
     assert report(game).status_code == HTTPStatus.CREATED
+    transaction_calls.clear()
 
     again, stale = report(game), report(game, position=2)
 
@@ -112,6 +109,7 @@ def test_a_refused_report_is_a_conflict(
     assert_error(stale, HTTPStatus.CONFLICT, ErrorCode.STATE_CHANGED)
     [details] = stale.json()["error"]["details"]
     assert (details["current_position"], details["shuffles_used"]) == (1, 0)
+    assert "commit" not in transaction_calls
 
 
 @pytest.mark.parametrize(
@@ -137,13 +135,13 @@ def test_a_refused_report_is_a_conflict(
 )
 def test_a_bad_field_is_a_validation_error(
     db: Session,
-    playing: Callable[..., Any],
+    reporting_game: Callable[..., Any],
     report: Callable[..., Response],
     assert_error: Callable[..., None],
     body: dict[str, str],
     field: str,
 ) -> None:
-    game, _ = playing()
+    game, _ = reporting_game()
 
     response = report(game, **body)
 

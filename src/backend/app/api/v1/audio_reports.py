@@ -91,7 +91,8 @@ def report_audio_problem(
     """Report a problem with the clip that played last: the current location's clue
     (`"clue"`) or a feedback phrase (its code).
 
-    Content managers see the report in their list. It never changes the game, its attempts or
+    Staff see the report in the audio report list (its note only for content managers). It
+    never changes the game, its attempts or
     points, and any state of the student's own game accepts one. 409 ALREADY_REPORTED if the
     student already reported this clip today (local date), whatever the reason; STATE_CHANGED
     if a clue report's `position` or `shuffles_used` is out of date, with the current values in
