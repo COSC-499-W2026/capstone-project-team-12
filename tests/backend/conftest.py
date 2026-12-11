@@ -1,19 +1,16 @@
 """Shared fixtures for backend tests."""
 
-import io
 import random
 import threading
 import time
 import warnings
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta, tzinfo
-from itertools import count
 from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import parse_qs, unquote, urlsplit
 from uuid import UUID, uuid4
 
-import av
 import pytest
 
 # must come before any app import: app.db builds its engine from the settings at import time
@@ -25,14 +22,12 @@ from sqlalchemy import Engine, create_engine, event, select, text
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.content.clue_audio import UPLOAD_PROVIDER
 from app.db import DB_CONNECT_ARGS, get_db
 from app.engagement import daily_challenges
 from app.errors import AppError, ErrorCode
 from app.main import create_app
 from app.models.accounts import ClassStaff, User
 from app.models.audit import AuditEvent
-from app.models.content import AudioAsset, Clue, FeedbackAudio, Location
 from app.models.engagement import (
     ACCESS_CODE_ALPHABET,
     AccessCode,
@@ -42,8 +37,6 @@ from app.models.engagement import (
 )
 from app.models.enums import (
     ClassStaffRole,
-    Difficulty,
-    FeedbackCode,
     Language,
     PointsSourceType,
     UserRole,
@@ -52,7 +45,12 @@ from app.services.limiter import reset_counts
 from app.services.storage import MEDIA_URL_PREFIX, get_storage_service
 
 # content, game and photo test fixtures; importing them here would skip assert rewriting
-pytest_plugins = ["content_fixtures", "game_fixtures", "verification_fixtures"]
+pytest_plugins = [
+    "content_row_fixtures",
+    "content_fixtures",
+    "game_fixtures",
+    "verification_fixtures",
+]
 
 
 def pytest_sessionfinish() -> None:
@@ -91,14 +89,11 @@ def db(test_engine: Engine) -> Iterator[Session]:
 
 @pytest.fixture
 def transaction_calls(db: Session, monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
-    """Every explicit commit, flush and rollback made on the test session while the test runs.
+    """Every explicit commit, flush and rollback on the test session during the test.
 
-    Autoflush is turned off: the automatic flush before a query is normal and only writes what
-    the caller already added, so a real lookup that queries must not fail this check. Flush is
-    spied on directly because SQLAlchemy only fires its flush events when something is pending,
-    so listening for them would miss an explicit flush of a clean session. The transaction is
-    opened first because rolling back a session without one does nothing, which would hide a
-    rollback inside a lookup.
+    Autoflush is off so the automatic flush before a query isn't counted. Flush is spied on directly
+    and the transaction is opened first, so an explicit flush or a rollback inside a lookup is never
+    missed.
     """
     db.connection()
     calls: list[str] = []
@@ -154,8 +149,7 @@ def leave_as() -> Callable[
 
 @pytest.fixture
 def split_media_url() -> Callable[[str], tuple[str, int, str]]:
-    """Split a signed media URL into its (key, expires, signature) parts, decoding the key as the
-    router does."""
+    """Split a signed media URL into (key, expires, signature), decoding the key like the router."""
 
     def split(url: str) -> tuple[str, int, str]:
         parts = urlsplit(url)
@@ -174,13 +168,12 @@ def reset_rate_limits() -> None:
 
 @pytest.fixture
 def run_together(test_engine: Engine) -> Callable[..., list[Any]]:
-    """Run jobs at the same moment on real Postgres, each in its own thread, session and
-    committed transaction (the savepoint `db` can't run two at once).
+    """Run jobs at the same moment on real Postgres, each in its own thread, session and committed
+    transaction.
 
-    A job is a function of its session, or (function, delay) to start it `delay` s after the
-    jobs meet, so an earlier one takes its lock first. Each transaction stays open `hold` s
-    after its job, so the locks overlap, then commits. Returns each job's result, or the
-    AppError it raised, in order; any other exception is raised again. A stuck job fails.
+    A job is a function of its session, or (function, delay) to start `delay` s after the jobs meet.
+    Each transaction stays open `hold` s after its job so the locks overlap. Returns each job's
+    result, or the AppError it raised; any other exception is raised again.
     """
 
     def run(
@@ -225,14 +218,11 @@ def run_together(test_engine: Engine) -> Callable[..., list[Any]]:
 
 @pytest.fixture
 def freeze_clock(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
-    """Make datetime.now() return a fixed time in the given modules, so a test can hit an exact
-    time limit, e.g. freeze_clock(now, "app.game.status"). Each module must import `datetime`
-    from datetime. Call it again to move the clock.
+    """Make datetime.now() return a fixed time in the given modules, e.g. freeze_clock(now,
+    "app.game.status").
 
-    `frozen` has to be timezone-aware. A naive value is read as local time, so now(UTC) shifts
-    when the machine is not on UTC. Only the modules named here are frozen: one you leave out,
-    such as app.game.control, keeps the real clock. now() with no time zone is that instant as a
-    naive local time, the same as the real datetime.now().
+    Each module must import `datetime` from datetime, and `frozen` must be timezone-aware. A module
+    you leave out keeps the real clock. Call it again to move the clock.
     """
 
     def freeze(frozen: datetime, *modules: str) -> None:
@@ -260,8 +250,8 @@ def assert_error() -> Callable[[Response, int, ErrorCode], None]:
 
 @pytest.fixture
 def client(db: Session) -> TestClient:
-    """API client whose requests use the test session: endpoints see the rows a test made with
-    the factories below, and everything they write is rolled back after the test."""
+    """API client on the test session: endpoints see the rows a test made, and all writes are rolled
+    back after the test."""
     app = create_app()
     app.dependency_overrides[get_db] = lambda: db
     return TestClient(app)
@@ -269,8 +259,8 @@ def client(db: Session) -> TestClient:
 
 @pytest.fixture
 def login(client: TestClient) -> Callable[[str, str], Response]:
-    """POST /auth/login with an email and a password. The client's cookies are cleared after,
-    so the refresh cookie doesn't leak into later requests; tests send it with `refresh`."""
+    """POST /auth/login. The client's cookies are cleared after, so the refresh cookie doesn't leak;
+    tests send it with `refresh`."""
 
     def send(email: str, password: str) -> Response:
         form = {"username": email, "password": password}
@@ -438,126 +428,6 @@ def make_enrollment(
         if "access_code_id" not in fields:
             values["access_code_id"] = make_access_code(school_class).id
         return add_row(db, ClassEnrollment(**(values | fields)))
-
-    return make
-
-
-# Unique test room numbers: "TST 1000", "TST 1001", ... (4 digits match the room number format).
-_room_numbers = count(1000)
-
-
-def location_row(room_number: str, /, **fields: Any) -> Location:
-    """An active location with that room number, its answer and one entrance, not yet added
-    (make_location adds one to `db`; content_fixtures also commits some). `fields` win, a
-    `room_number` among them too."""
-    values: dict[str, Any] = {
-        "name": f"Test room {room_number}",
-        "building_name": "Test Building",
-        "room_number": room_number,
-        "accepted_answers": [room_number.replace(" ", "")],
-        "gps_points": [{"lat": 49.9394, "lng": -119.3948}],
-        "gps_radius_meters": get_settings().gps_radius_meters,
-    }
-    return Location(**(values | fields))
-
-
-@pytest.fixture
-def make_location(db: Session) -> Callable[..., Location]:
-    """An active location with a new "TST" room number (see location_row), added to `db`."""
-
-    def make(**fields: Any) -> Location:
-        return add_row(db, location_row(f"TST {next(_room_numbers)}", **fields))
-
-    return make
-
-
-@pytest.fixture
-def make_clue(db: Session, make_location: Callable[..., Location]) -> Callable[..., Clue]:
-    """A Japanese difficulty 1 clue with no transcript, for a new location unless given one."""
-
-    def make(location: Location | None = None, **fields: Any) -> Clue:
-        values: dict[str, Any] = {"difficulty": Difficulty.BASIC, "language": Language.JA}
-        if "location_id" not in fields:
-            values["location_id"] = (location or make_location()).id
-        return add_row(db, Clue(**(values | fields)))
-
-    return make
-
-
-@pytest.fixture
-def make_audio_asset(db: Session, make_clue: Callable[..., Clue]) -> Callable[..., AudioAsset]:
-    """A 5-second uploaded recording that is not primary, for a new clue unless given one."""
-
-    def make(clue: Clue | None = None, **fields: Any) -> AudioAsset:
-        values: dict[str, Any] = {
-            "file_path": f"{uuid4()}.mp3",
-            "provider": UPLOAD_PROVIDER,
-            "duration_seconds": 5.0,
-            "file_size_kb": 80,
-        }
-        if "clue_id" not in fields:
-            values["clue_id"] = (clue or make_clue()).id
-        return add_row(db, AudioAsset(**(values | fields)))
-
-    return make
-
-
-@pytest.fixture
-def make_feedback_audio(db: Session) -> Callable[..., FeedbackAudio]:
-    """The phrase `code` in `language` (NAV_START in Japanese by default)."""
-
-    def make(
-        code: str = FeedbackCode.NAV_START, language: str = Language.JA, **fields: Any
-    ) -> FeedbackAudio:
-        values: dict[str, Any] = {"code": code, "language": language, "file_path": f"{uuid4()}.mp3"}
-        return add_row(db, FeedbackAudio(**(values | fields)))
-
-    return make
-
-
-# Uploaded recordings for the audio checks: (FFmpeg container format, encoder) per kind of file.
-# "adts" is raw AAC, "mp2" MPEG layer II and the "*-in-mp4" kinds FLAC or Opus in MP4: none of them
-# is MP3 or M4A. "alac" is an M4A holding lossless audio, which is accepted and re-encoded.
-_AUDIO_FILE_FORMATS = {
-    "mp3": ("mp3", "libmp3lame"),
-    "m4a": ("ipod", "aac"),
-    "adts": ("adts", "aac"),
-    "alac": ("ipod", "alac"),
-    "flac-in-mp4": ("mp4", "flac"),
-    "opus-in-mp4": ("mp4", "libopus"),
-    "mp2": ("mp2", "mp2"),
-}
-_SAMPLE_RATE = 48000  # one rate every encoder above accepts (Opus needs 48 kHz)
-
-
-@pytest.fixture
-def make_audio() -> Callable[..., bytes]:
-    """A silent mono recording `seconds` long, made with PyAV: make(seconds, kind, title=...),
-    `kind` one of _AUDIO_FILE_FORMATS (default "mp3"). A title is written as a tag on the file and
-    on the stream, as in a real upload."""
-
-    def make(seconds: float, kind: str = "mp3", title: str | None = None) -> bytes:
-        container_format, encoder = _AUDIO_FILE_FORMATS[kind]
-        buffer = io.BytesIO()
-        with av.open(buffer, "w", format=container_format) as container:
-            stream = container.add_stream(encoder, rate=_SAMPLE_RATE, layout="mono")
-            if title:
-                container.metadata["title"] = title
-                stream.metadata["title"] = title
-            frame_size = stream.codec_context.frame_size or 1024
-            total = round(seconds * _SAMPLE_RATE)
-            for start in range(0, total, frame_size):
-                frame = av.AudioFrame(
-                    format=stream.codec_context.format.name,
-                    layout="mono",
-                    samples=min(frame_size, total - start),
-                )
-                for plane in frame.planes:
-                    plane.update(bytes(plane.buffer_size))  # silence
-                frame.sample_rate, frame.pts = _SAMPLE_RATE, start
-                container.mux(stream.encode(frame))
-            container.mux(stream.encode(None))
-        return buffer.getvalue()
 
     return make
 
