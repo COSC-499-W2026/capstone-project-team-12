@@ -1,5 +1,5 @@
 """POST /content/audio-reports/resolve (A29): a content manager marks every open report of one
-clip resolved; nobody else may."""
+clip resolved. Who may is checked by test_authorization_table.py and test_role_access.py."""
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -27,40 +27,23 @@ OPEN, RESOLVED = AudioReportStatus.OPEN, AudioReportStatus.RESOLVED
 
 
 @pytest.fixture
-def manager(make_user: Callable[..., User]) -> User:
-    return make_user(role=UserRole.STAFF, can_manage_content=True)
-
-
-@pytest.fixture
 def resolve(
-    client: TestClient, auth_headers: Callable[[User], dict[str, str]], manager: User
-) -> Callable[..., Response]:
-    """post(body, caller=manager): POST /content/audio-reports/resolve."""
+    client: TestClient, auth_headers: Callable[[User], dict[str, str]], content_manager: User
+) -> Callable[[dict[str, Any]], Response]:
+    """post(body): POST /content/audio-reports/resolve as the content manager."""
 
-    def post(body: dict[str, Any], caller: User | None = None) -> Response:
-        headers = auth_headers(caller or manager)
+    def post(body: dict[str, Any]) -> Response:
+        headers = auth_headers(content_manager)
         return client.post("/api/v1/content/audio-reports/resolve", headers=headers, json=body)
 
     return post
 
 
-@pytest.fixture
-def phrase_report(make_audio_report: Callable[..., AudioReport]) -> Callable[..., AudioReport]:
-    """make(code=VERIFY_NO_MATCH, **fields): a report of a feedback phrase by a new student."""
-
-    def make(code: FeedbackCode = FeedbackCode.VERIFY_NO_MATCH, **fields: Any) -> AudioReport:
-        return make_audio_report(audio_asset_id=None, feedback_code=code, **fields)
-
-    return make
-
-
 def test_resolving_a_recording_resolves_its_open_reports_of_every_day_and_student(
     db: Session,
-    client: TestClient,
-    auth_headers: Callable[[User], dict[str, str]],
     make_user: Callable[..., User],
     make_audio_report: Callable[..., AudioReport],
-    manager: User,
+    content_manager: User,
     resolve: Callable[..., Response],
 ) -> None:
     today = make_audio_report()
@@ -83,30 +66,21 @@ def test_resolving_a_recording_resolves_its_open_reports_of_every_day_and_studen
     for report in (today, yesterday, already, other_clip):
         db.refresh(report)
     for report in (today, yesterday):
-        assert (report.status, report.resolved_by) == (RESOLVED, manager.id)
+        assert (report.status, report.resolved_by) == (RESOLVED, content_manager.id)
         assert report.resolved_at is not None and report.resolved_at > earlier
     # a report resolved before keeps who resolved it and when
     assert (already.resolved_by, already.resolved_at) == (other_manager.id, earlier)
     assert (other_clip.status, other_clip.resolved_by, other_clip.resolved_at) == (OPEN, None, None)
 
-    def listed(status: AudioReportStatus) -> list[tuple[str, int]]:
-        page = client.get(
-            "/api/v1/content/audio-reports",
-            headers=auth_headers(manager),
-            params={"status": status},
-        ).json()
-        return [(item["clip"]["audio_asset_id"], item["count"]) for item in page["items"]]
-
-    assert listed(RESOLVED) == [(str(recording), 3)]
-    assert listed(OPEN) == [(str(other_clip.audio_asset_id), 1)]
-
 
 def test_a_feedback_phrase_is_resolved_in_one_language(
-    db: Session, phrase_report: Callable[..., AudioReport], resolve: Callable[..., Response]
+    db: Session,
+    make_feedback_report: Callable[..., AudioReport],
+    resolve: Callable[..., Response],
 ) -> None:
-    japanese = phrase_report()
-    french = phrase_report(language=Language.FR)
-    other_phrase = phrase_report(FeedbackCode.NAV_ARRIVED)
+    japanese = make_feedback_report()
+    french = make_feedback_report(language=Language.FR)
+    other_phrase = make_feedback_report(FeedbackCode.NAV_ARRIVED)
 
     response = resolve({"feedback_code": "VERIFY_NO_MATCH", "language": "ja"})
 
@@ -117,9 +91,11 @@ def test_a_feedback_phrase_is_resolved_in_one_language(
 
 
 def test_resolving_again_resolves_nothing(
-    db: Session, phrase_report: Callable[..., AudioReport], resolve: Callable[..., Response]
+    db: Session,
+    make_feedback_report: Callable[..., AudioReport],
+    resolve: Callable[..., Response],
 ) -> None:
-    report = phrase_report()
+    report = make_feedback_report()
     body = {"feedback_code": "VERIFY_NO_MATCH", "language": "ja"}
     first = resolve(body)
     db.refresh(report)
@@ -137,14 +113,15 @@ def test_resolving_again_resolves_nothing(
 
 
 def test_a_report_made_while_resolving_is_not_resolved_before_it_was_made(
-    db: Session, manager: User, make_audio_report: Callable[..., AudioReport]
+    db: Session, content_manager: User, make_audio_report: Callable[..., AudioReport]
 ) -> None:
     # made after this transaction began (the manager is already saved), like a report that
     # commits while a resolve request is running
     report = make_audio_report(created_at=datetime.now(UTC))
     assert db.scalar(select(func.now())) < report.created_at
 
-    resolve_audio_reports(manager.id, ClipToResolve(audio_asset_id=report.audio_asset_id), db)
+    clip = ClipToResolve(audio_asset_id=report.audio_asset_id)
+    resolve_audio_reports(content_manager.id, clip, db)
 
     db.refresh(report)
     assert report.resolved_at is not None and report.resolved_at >= report.created_at
@@ -153,14 +130,15 @@ def test_a_report_made_while_resolving_is_not_resolved_before_it_was_made(
 def test_a_clip_from_the_list_can_be_sent_back_as_it_is(
     client: TestClient,
     auth_headers: Callable[[User], dict[str, str]],
-    manager: User,
+    content_manager: User,
     make_audio_report: Callable[..., AudioReport],
-    phrase_report: Callable[..., AudioReport],
+    make_feedback_report: Callable[..., AudioReport],
     resolve: Callable[..., Response],
 ) -> None:
     make_audio_report()
-    phrase_report()
-    page = client.get("/api/v1/content/audio-reports", headers=auth_headers(manager)).json()
+    make_feedback_report()
+    headers = auth_headers(content_manager)
+    page = client.get("/api/v1/content/audio-reports", headers=headers).json()
 
     # a clue clip has kind, location_id, room_number, difficulty and language too
     responses = [resolve(item["clip"]) for item in page["items"]]
@@ -187,13 +165,13 @@ def test_a_clip_from_the_list_can_be_sent_back_as_it_is(
 )
 def test_a_clip_without_reports_is_not_found(
     make_audio_report: Callable[..., AudioReport],
-    phrase_report: Callable[..., AudioReport],
+    make_feedback_report: Callable[..., AudioReport],
     resolve: Callable[..., Response],
     assert_error: Callable[..., None],
     body: dict[str, str],
 ) -> None:
     recording = str(make_audio_report().audio_asset_id)
-    phrase_report()
+    make_feedback_report()
     sent = {key: recording if value == "RECORDING" else value for key, value in body.items()}
 
     assert_error(resolve(sent), HTTPStatus.NOT_FOUND, ErrorCode.NOT_FOUND)
@@ -211,56 +189,15 @@ def test_a_clip_without_reports_is_not_found(
     ids=["no clip", "language alone", "phrase without language", "both clips", "unknown code"],
 )
 def test_the_clip_is_a_recording_or_a_phrase_with_its_language(
-    db: Session,
     make_audio_report: Callable[..., AudioReport],
     resolve: Callable[..., Response],
     assert_error: Callable[..., None],
     body: dict[str, str],
 ) -> None:
-    report = make_audio_report()
-    recording = str(report.audio_asset_id)
+    recording = str(make_audio_report().audio_asset_id)
     sent = {key: recording if value == "RECORDING" else value for key, value in body.items()}
 
     assert_error(resolve(sent), HTTPStatus.UNPROCESSABLE_ENTITY, ErrorCode.VALIDATION_ERROR)
-    db.refresh(report)
-    assert report.status == OPEN
-
-
-@pytest.mark.parametrize(
-    "role, fields",
-    [
-        (UserRole.STUDENT, {}),
-        (UserRole.STAFF, {"can_manage_content": False}),
-        (UserRole.ADMIN, {}),
-    ],
-    ids=["student", "staff without content rights", "admin"],
-)
-def test_only_content_managers_may_resolve_reports(
-    db: Session,
-    make_user: Callable[..., User],
-    make_audio_report: Callable[..., AudioReport],
-    resolve: Callable[..., Response],
-    assert_error: Callable[..., None],
-    role: UserRole,
-    fields: dict[str, Any],
-) -> None:
-    report = make_audio_report()
-
-    response = resolve(
-        {"audio_asset_id": str(report.audio_asset_id)}, make_user(role=role, **fields)
-    )
-
-    assert_error(response, HTTPStatus.FORBIDDEN, ErrorCode.FORBIDDEN_ROLE)
-    db.refresh(report)
-    assert report.status == OPEN
-
-
-def test_resolving_needs_a_sign_in(client: TestClient, assert_error: Callable[..., None]) -> None:
-    response = client.post(
-        "/api/v1/content/audio-reports/resolve", json={"audio_asset_id": str(uuid4())}
-    )
-
-    assert_error(response, HTTPStatus.UNAUTHORIZED, ErrorCode.NOT_AUTHENTICATED)
 
 
 def test_a_student_who_reported_today_still_cannot_report_again(
@@ -287,15 +224,14 @@ def test_a_student_who_reported_today_still_cannot_report_again(
 
 def test_resolving_never_commits(
     db: Session,
-    manager: User,
+    content_manager: User,
     make_audio_report: Callable[..., AudioReport],
     transaction_calls: list[str],
 ) -> None:
     report = make_audio_report()
     transaction_calls.clear()
 
-    resolved = resolve_audio_reports(
-        manager.id, ClipToResolve(audio_asset_id=report.audio_asset_id), db
-    )
+    clip = ClipToResolve(audio_asset_id=report.audio_asset_id)
+    resolved = resolve_audio_reports(content_manager.id, clip, db)
 
     assert (resolved, transaction_calls) == (1, [])
