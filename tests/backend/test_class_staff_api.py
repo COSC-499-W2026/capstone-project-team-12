@@ -1,4 +1,5 @@
-"""Teaching assistant routes. What they do is tested in test_class_staff_service.py."""
+"""Teaching assistant routes. What they do is tested in test_class_staff_invite.py and
+test_class_staff_service.py."""
 
 from collections.abc import Callable
 from http import HTTPStatus
