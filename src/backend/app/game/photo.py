@@ -118,7 +118,7 @@ class PhotoOutcome:
 
 
 def photo_key_used(game_id: UUID, key: str | None, db: Session) -> bool:
-    """Whether the upload may be a replay: its Idempotency-Key was already used in this game."""
+    """Whether the upload may replay: its Idempotency-Key has a stored response in this game."""
     return key is not None and key_was_used(game_id, key, db)
 
 

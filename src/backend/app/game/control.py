@@ -137,7 +137,9 @@ def lock_open_game(student_id: UUID, game_id: UUID, db: Session) -> GameSession:
     Raises 404 NOT_FOUND for another student's game or an unknown id, and 409
     SESSION_NOT_ACTIVE for a finished game or one that has been idle for the limit.
     """
-    # `play` has already committed an idle game's expiry; this catches one that went idle since
+    # `play` has already committed an idle game's expiry; this catches one that went idle since.
+    # That late expiry is rolled back with the 409, and the next request or expire-sessions saves
+    # it with the same ended_at.
     game = lock_game(student_id, game_id, db)
     expire_if_idle(game, db)
     if game.state not in OPEN_SESSION_STATES:

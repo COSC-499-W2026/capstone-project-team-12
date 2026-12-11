@@ -77,9 +77,10 @@ class PendingAttempt:
 
 
 def key_was_used(game_id: UUID, key: str, db: Session) -> bool:
-    """Whether an upload of this game already used the Idempotency-Key, finished or not.
+    """Whether this game has a stored replay response for the Idempotency-Key.
 
-    Doesn't lock or write: only to tell a possible replay from a new upload.
+    Doesn't lock or write: purged and unfinished attempts have no response_json, so only a
+    replayable key skips the route's up-front idle expiry.
     """
     return (
         db.scalar(
@@ -89,6 +90,7 @@ def key_was_used(game_id: UUID, key: str, db: Session) -> bool:
                 SessionLocation.session_id == game_id,
                 PhotoAttempt.idempotency_key == key,
                 PhotoAttempt.status != PhotoAttemptStatus.ERROR,
+                PhotoAttempt.response_json.is_not(None),
             )
             .limit(1)
         )
