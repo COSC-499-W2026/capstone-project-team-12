@@ -98,21 +98,17 @@ def eligible_location_buildings_by_difficulty(
     return buildings
 
 
-def buildings_with_capacity(buildings: Mapping[UUID, str], count: int) -> dict[str, set[UUID]]:
-    """Group eligible locations by building, keeping buildings that can fill a Basic game."""
-    by_building: dict[str, set[UUID]] = defaultdict(set)
-    for location_id, building in buildings.items():
-        by_building[building].add(location_id)
-    return {code: ids for code, ids in by_building.items() if len(ids) >= count}
-
-
 def full_game_location_pools(
     buildings: Mapping[UUID, str], difficulty: Difficulty, count: int
 ) -> dict[str | None, set[UUID]]:
     """Pools that can fill a new game, keyed by building for Basic and by None otherwise."""
-    if difficulty == Difficulty.BASIC:
-        return {code: ids for code, ids in buildings_with_capacity(buildings, count).items()}
-    return {None: set(buildings)} if len(buildings) >= count else {}
+    if difficulty != Difficulty.BASIC:
+        return {None: set(buildings)} if len(buildings) >= count else {}
+
+    by_building: dict[str | None, set[UUID]] = defaultdict(set)
+    for location_id, building in buildings.items():
+        by_building[building].add(location_id)
+    return {code: ids for code, ids in by_building.items() if len(ids) >= count}
 
 
 def location_buildings(location_ids: Collection[UUID], db: Session) -> dict[UUID, str]:
