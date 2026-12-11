@@ -7,7 +7,8 @@ or shuffles a game asks `playable_location_ids` for the language and difficulty 
 when it doesn't use the IDs, so that there is content to draw. A test that needs a deactivated
 location asks `deactivated_location_id` for one instead of making up an id.
 A draw test that needs locations in chosen buildings fakes them with `only_eligible`.
-`make_audio_report` adds a student's audio problem report (A29).
+`make_audio_report` adds a student's audio problem report (A29), and `reporting_game` starts a
+game whose report clock (REPORT_CLOCK) is frozen at `report_time`.
 
 The fixtures make real rows. The first time a test asks for playable locations they make 30
 active ones, 67 m apart, shared by every language and difficulty; each language and difficulty
@@ -19,15 +20,19 @@ commit theirs and delete them after the test.
 from collections.abc import Callable, Iterable, Iterator
 from collections.abc import Set as AbstractSet
 from contextlib import AbstractContextManager, contextmanager
+from datetime import datetime
+from functools import partial
 from itertools import count
 from typing import Any, NamedTuple
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from conftest import location_row
 from sqlalchemy import Engine, and_, delete, func, select, tuple_, update
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.content import interface as content
 from app.content.clue_audio import UPLOAD_PROVIDER
 from app.engagement.interface import app_calendar_date
@@ -46,6 +51,8 @@ SPACING_DEGREES = 0.0006
 # start of the phrases' file names. Committed rows have their own, so they can't collide with the
 # `db` fixture's rows and the teardown can check that none is left behind.
 TEST_BUILDING, COMMITTED_BUILDING = "PLY", "RAC"
+# the module whose clock dates an audio report (app_calendar_date), for freeze_clock
+REPORT_CLOCK = "app.engagement.streaks"
 
 
 class SnapshotIds(NamedTuple):
@@ -358,6 +365,22 @@ def committed_snapshot_ids(committed_content: _Content) -> Callable[[UUID], Snap
 def committed_deactivated_location_id(committed_content: _Content) -> Callable[[], UUID]:
     """deactivated_location_id for rows committed in their own sessions."""
     return committed_content.deactivated
+
+
+@pytest.fixture
+def report_time() -> datetime:
+    """Noon on 8 December 2026 in the app's time zone (settings.app_timezone), when the audio
+    report tests (A29) play."""
+    return datetime(2026, 12, 8, 12, 0, tzinfo=ZoneInfo(get_settings().app_timezone))
+
+
+@pytest.fixture
+def reporting_game(
+    navigating_game: Callable[..., tuple[GameSession, SessionLocation]], report_time: datetime
+) -> Callable[..., tuple[GameSession, SessionLocation]]:
+    """make(game=None, **fields): navigating_game at `report_time`, with the clock that dates an
+    audio report (REPORT_CLOCK) frozen there too."""
+    return partial(navigating_game, report_time, REPORT_CLOCK)
 
 
 @pytest.fixture

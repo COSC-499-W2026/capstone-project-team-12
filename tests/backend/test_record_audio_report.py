@@ -3,13 +3,12 @@ at most once per clip and local day. A report never changes the game."""
 
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
-from functools import partial
 from operator import attrgetter
 from typing import Any
 from uuid import UUID, uuid4
-from zoneinfo import ZoneInfo
 
 import pytest
+from content_fixtures import REPORT_CLOCK
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -30,22 +29,11 @@ from app.models.enums import (
 )
 from app.models.game import GameSession, SessionLocation
 
-VANCOUVER = ZoneInfo("America/Vancouver")
-NOW = datetime(2026, 12, 8, 12, 0, tzinfo=VANCOUVER)
-# app_calendar_date dates a report
-CLOCK = "app.engagement.streaks"
-
 # what a report must leave alone: the game and its current location row
 GAME_FIELDS = attrgetter("state", "current_position", "last_activity_at", "ended_at")
 ROW_FIELDS = attrgetter("status", "attempts_used", "clue_plays", "points_awarded")
 # which clip a saved report names
 CLIP = attrgetter("session_location_id", "audio_asset_id", "feedback_code", "language")
-
-
-@pytest.fixture
-def playing(navigating_game: Callable[..., Any]) -> Callable[..., Any]:
-    """An active game at its first location; the report clock is frozen at NOW."""
-    return partial(navigating_game, NOW, CLOCK)
 
 
 def report(
@@ -55,11 +43,12 @@ def report(
     seen: tuple[int, int] = (1, 0),
     student_id: UUID | None = None,
     reason: AudioReportReason = AudioReportReason.CANNOT_HEAR,
+    note: str | None = "Too quiet",
 ) -> AudioReport:
     """Report `clip` as the game's student; `seen` is the position and shuffles_used the app
     sends, by default those of a game at its first location that never shuffled."""
     student = student_id or game.student_id
-    return record_audio_report(student, game.id, clip, *seen, reason, "Too quiet", db)
+    return record_audio_report(student, game.id, clip, *seen, reason, note, db)
 
 
 def refused(code: ErrorCode, send: Callable[[], Any]) -> AppError:
@@ -82,9 +71,9 @@ def stored(db: Session, game: GameSession, row: SessionLocation) -> tuple[Any, A
 
 
 def test_a_clue_report_is_saved_without_changing_the_game(
-    db: Session, playing: Callable[..., Any]
+    db: Session, reporting_game: Callable[..., Any]
 ) -> None:
-    game, row = playing()
+    game, row = reporting_game()
     before = stored(db, game, row)
 
     saved = report(db, game, reason=AudioReportReason.WRONG_CONTENT)
@@ -101,20 +90,30 @@ def test_a_clue_report_is_saved_without_changing_the_game(
 
 
 def test_a_feedback_report_names_the_phrase_in_the_games_language(
-    db: Session, playing: Callable[..., Any]
+    db: Session, reporting_game: Callable[..., Any]
 ) -> None:
-    game, row = playing(game={"target_language": Language.FR})
+    game, row = reporting_game(game={"target_language": Language.FR})
 
     saved = report(db, game, FeedbackCode.VERIFY_NO_MATCH)
 
     assert CLIP(saved) == (row.id, None, FeedbackCode.VERIFY_NO_MATCH, Language.FR)
 
 
+@pytest.mark.parametrize(("note", "kept"), [(" \t\n", None), ("  Too quiet\n", "Too quiet")])
+def test_the_note_is_stored_trimmed_and_a_blank_one_as_null(
+    db: Session, reporting_game: Callable[..., Any], note: str, kept: str | None
+) -> None:
+    # the route trims it too (AudioReportNote); this is the service called directly
+    game, _ = reporting_game()
+
+    assert report(db, game, note=note).note == kept
+
+
 @pytest.mark.parametrize("stale", [(2, 0), (1, 1)], ids=["position", "shuffles_used"])
 def test_a_clue_report_from_before_the_game_changed_is_refused(
-    db: Session, playing: Callable[..., Any], stale: tuple[int, int]
+    db: Session, reporting_game: Callable[..., Any], stale: tuple[int, int]
 ) -> None:
-    game, _ = playing()
+    game, _ = reporting_game()
 
     error = refused(ErrorCode.STATE_CHANGED, lambda: report(db, game, seen=stale))
 
@@ -127,12 +126,12 @@ def test_a_clue_report_from_before_the_game_changed_is_refused(
 
 def test_a_shuffle_by_another_request_is_seen(
     db: Session,
-    playing: Callable[..., Any],
+    reporting_game: Callable[..., Any],
     make_session_location: Callable[..., SessionLocation],
 ) -> None:
     # another request shuffled after this session loaded the game: these UPDATEs leave the
     # session's copies as they were, as another transaction's commit would
-    game, old = playing()
+    game, old = reporting_game()
     unsynced = {"synchronize_session": False}
     shuffled = {"status": LocationStatus.SKIPPED, "skip_reason": SkipReason.SHUFFLED}
     db.execute(
@@ -152,9 +151,9 @@ def test_a_shuffle_by_another_request_is_seen(
 
 @pytest.mark.parametrize("clip", ["clue", FeedbackCode.NAV_GETTING_CLOSER])
 def test_the_same_clip_twice_in_a_day_is_already_reported(
-    db: Session, playing: Callable[..., Any], clip: AudioClip
+    db: Session, reporting_game: Callable[..., Any], clip: AudioClip
 ) -> None:
-    game, _ = playing()
+    game, _ = reporting_game()
     report(db, game, clip)
 
     refused(
@@ -167,15 +166,19 @@ def test_the_same_clip_twice_in_a_day_is_already_reported(
 
 
 def test_the_limit_is_per_local_day(
-    db: Session, playing: Callable[..., Any], freeze_clock: Callable[..., None]
+    db: Session,
+    reporting_game: Callable[..., Any],
+    report_time: datetime,
+    freeze_clock: Callable[..., None],
 ) -> None:
-    # 23:59 in Vancouver is already the next day in UTC, and 00:01 is the same UTC day
-    before_midnight = datetime(2026, 12, 8, 23, 59, tzinfo=VANCOUVER)
-    game, _ = playing()
-    freeze_clock(before_midnight, CLOCK)
+    # 23:59 and 00:01 local are two local days but, west of UTC (the default America/Vancouver
+    # is), one UTC day
+    before_midnight = report_time.replace(hour=23, minute=59)
+    game, _ = reporting_game()
+    freeze_clock(before_midnight, REPORT_CLOCK)
 
     first = report(db, game)
-    freeze_clock(before_midnight + timedelta(minutes=2), CLOCK)
+    freeze_clock(before_midnight + timedelta(minutes=2), REPORT_CLOCK)
     next_day = report(db, game)
 
     assert (first.report_date, next_day.report_date) == (date(2026, 12, 8), date(2026, 12, 9))
@@ -183,12 +186,12 @@ def test_the_limit_is_per_local_day(
 
 def test_a_clue_report_is_of_the_recording_the_game_plays(
     db: Session,
-    playing: Callable[..., Any],
+    reporting_game: Callable[..., Any],
     make_session_location: Callable[..., SessionLocation],
     make_audio_asset: Callable[..., AudioAsset],
 ) -> None:
     # the location shuffled in, whose clue got a new primary recording after it was drawn
-    game, shuffled = playing(status=LocationStatus.SKIPPED, skip_reason=SkipReason.SHUFFLED)
+    game, shuffled = reporting_game(status=LocationStatus.SKIPPED, skip_reason=SkipReason.SHUFFLED)
     current = make_session_location(game, 1, status=LocationStatus.NAVIGATING)
     new_primary = make_audio_asset(clue_id=current.clue_id, is_primary=True)
 
@@ -201,21 +204,25 @@ def test_a_clue_report_is_of_the_recording_the_game_plays(
 @pytest.mark.parametrize(
     "game_fields",
     [
-        {"state": SessionState.PAUSED, "paused_at": NOW},
-        {"state": SessionState.COMPLETED, "completed_at": NOW},
-        {"state": SessionState.ABANDONED, "end_reason": SessionEndReason.QUIT},
-        {},
+        lambda now: {"state": SessionState.PAUSED, "paused_at": now},
+        lambda now: {"state": SessionState.COMPLETED, "completed_at": now},
+        lambda now: {"state": SessionState.ABANDONED, "end_reason": SessionEndReason.QUIT},
+        lambda now: {},
     ],
     ids=["paused", "completed", "quit", "idle"],
 )
 def test_the_students_own_game_accepts_a_report_in_any_state(
-    db: Session, playing: Callable[..., Any], game_fields: dict[str, Any]
+    db: Session,
+    reporting_game: Callable[..., Any],
+    report_time: datetime,
+    game_fields: Callable[[datetime], dict[str, Any]],
 ) -> None:
     # the last phrase of a game can play after it ended (SESSION_COMPLETE)
-    game, row = playing(game=game_fields)
-    if not game_fields:
+    fields = game_fields(report_time)
+    game, row = reporting_game(game=fields)
+    if not fields:
         # idle for longer than the limit: only game actions expire games, never a report
-        game.last_activity_at = NOW - timedelta(days=2)
+        game.last_activity_at = report_time - timedelta(days=2)
         db.flush()
     before = stored(db, game, row)
 
@@ -225,9 +232,9 @@ def test_the_students_own_game_accepts_a_report_in_any_state(
 
 
 def test_only_the_students_own_game_is_found(
-    db: Session, playing: Callable[..., Any], make_user: Callable[..., User]
+    db: Session, reporting_game: Callable[..., Any], make_user: Callable[..., User]
 ) -> None:
-    game, _ = playing()
+    game, _ = reporting_game()
     unknown = GameSession(id=uuid4(), student_id=game.student_id)
 
     refused(ErrorCode.NOT_FOUND, lambda: report(db, game, student_id=make_user().id))
@@ -237,10 +244,10 @@ def test_only_the_students_own_game_is_found(
 
 
 def test_recording_a_report_leaves_the_callers_transaction_open(
-    db: Session, playing: Callable[..., Any]
+    db: Session, reporting_game: Callable[..., Any]
 ) -> None:
     # not transaction_calls: releasing the report's own savepoint fires after_commit too
-    game, _ = playing()
+    game, _ = reporting_game()
     callers = db.get_transaction()
 
     saved = report(db, game)

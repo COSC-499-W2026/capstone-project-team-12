@@ -40,8 +40,8 @@ def save_audio_report(
     db: Session,
 ) -> AudioReport:
     """Save the student's report of `clip` at a game location: for `CLUE` the recording
-    `audio_asset_id`, otherwise the feedback phrase in `language`. A blank note is stored as
-    null.
+    `audio_asset_id`, otherwise the feedback phrase in `language`. The note is stored trimmed,
+    and a blank one as null.
 
     409 ALREADY_REPORTED if the student already reported this clip on `report_date`, whatever
     the reason (the unique key decides, so two reports sent at once can't both be saved).
@@ -54,7 +54,9 @@ def save_audio_report(
         feedback_code=None if clip == CLUE else clip,
         language=language,
         reason=reason,
-        note=note or None,
+        # trimmed here too, not only by AudioReportNote, so a direct caller's blank note is null
+        # rather than a violation of the table's check
+        note=(note.strip() or None) if note is not None else None,
         report_date=report_date,
     )
     try:
