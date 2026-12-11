@@ -164,7 +164,7 @@ def game_summary(
     db: Annotated[Session, Depends(get_db)],
 ) -> GameSummaryResponse:
     """The summary of one of the student's games: the game status (each location's result and
-    the session points), when it ended, and the level, level-up and new badges it brought.
+    the session points), when it ended, and the level, level-up, new badges and streak it brought.
 
     An open game can be read too and shows its results so far (`ended_at` null). The level is
     the one the game reached, not today's. 404 NOT_FOUND for another student's game, the same as

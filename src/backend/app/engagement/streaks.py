@@ -4,6 +4,7 @@ Streak writes require the student row lock. Reporting an expiration acquires it 
 The caller owns the database transaction.
 """
 
+from collections.abc import Collection
 from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -42,6 +43,23 @@ def visible_streak(stats: UserStats | None, *, today: date | None = None) -> int
     return (
         stats.current_streak_days if stats.last_active_date >= local_day - timedelta(days=1) else 0
     )
+
+
+def streak_on_days(active_days: Collection[date], as_of: date) -> int:
+    """The streak on `as_of` from the local days with a completed location (visible_streak's
+    rule): 0 if there are none or the latest is before the day before `as_of`, else the run of
+    consecutive days ending at the latest."""
+    if not active_days:
+        return 0
+    days = set(active_days)
+    latest = max(days)
+    if latest < as_of - timedelta(days=1):
+        return 0
+    streak = 0
+    while latest in days:
+        streak += 1
+        latest -= timedelta(days=1)
+    return streak
 
 
 def get_and_report_streak(student_id: UUID, db: Session, *, today: date) -> tuple[int, int, bool]:

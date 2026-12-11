@@ -314,7 +314,7 @@ def test_the_route_returns_the_summary_when_the_game_completes(
     )
     # the summary (GET /games/{id}/summary): the game ended now, with no points
     assert body["ended_at"] is not None
-    assert body["engagement"] == {"level": 1, "level_up": False, "new_badges": []}
+    assert body["engagement"] == {"level": 1, "level_up": False, "new_badges": [], "streak": 0}
     db.refresh(game)
     assert game.state == SessionState.COMPLETED
 

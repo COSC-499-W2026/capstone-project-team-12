@@ -1,5 +1,5 @@
 """A game's summary (A23, #47): how each location went, the points, and what the game added to
-the student's level and badges.
+the student's level, badges and streak.
 
 summary_of is for a caller that already holds the game, such as A10's last photo, so it
 can return the summary in the same transaction.
@@ -22,7 +22,7 @@ from app.models.game import GameSession, SessionLocation
 class GameSummary:
     status: GameStatus
     ended_at: datetime | None  # None while the game is open
-    engagement: engagement.GameEngagement  # level, level_up and new badges, as of this game
+    engagement: engagement.GameEngagement  # level, level_up, new badges and streak, as of this game
 
 
 def get_summary(student_id: UUID, game_id: UUID, db: Session) -> GameSummary:

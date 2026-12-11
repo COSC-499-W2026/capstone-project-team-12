@@ -1,5 +1,6 @@
 """GET /api/v1/games/{id}/summary (A23, #47): a game's results and what it added to the
-student's level and badges. get_game_engagement's rules are tested in test_game_engagement.py."""
+student's level, badges and streak. get_game_engagement's rules are tested in
+test_game_engagement.py."""
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -92,7 +93,7 @@ def test_a_completed_game_with_its_points_and_first_badge(
         location.id,
         student.id,
         completed=True,
-        target_language=game.target_language,
+        target_language=Language(game.target_language),
         class_id=None,
         db=db,
     )
@@ -135,7 +136,7 @@ def test_the_level_is_the_one_the_game_reached(
 
     engagement = summary(student, game.id).json()["engagement"]
 
-    assert (engagement["level"], engagement["level_up"]) == (2, True)
+    assert (engagement["level"], engagement["level_up"], engagement["streak"]) == (2, True, 2)
 
 
 def test_a_quit_game_ended_when_it_was_quit_and_shuffled_rows_are_left_out(
@@ -164,7 +165,7 @@ def test_a_quit_game_ended_when_it_was_quit_and_shuffled_rows_are_left_out(
         "2026-11-02T12:00:00Z",
     )
     assert [location["skip_reason"] for location in body["locations"]] == ["session_ended"]
-    assert body["engagement"] == {"level": 1, "level_up": False, "new_badges": []}
+    assert body["engagement"] == {"level": 1, "level_up": False, "new_badges": [], "streak": 0}
 
 
 def test_an_open_game_shows_its_results_so_far(
