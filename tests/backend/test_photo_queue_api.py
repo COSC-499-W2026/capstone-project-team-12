@@ -54,11 +54,15 @@ def test_a_photo_sent_while_the_queue_is_full_is_busy_and_uses_no_attempt(
         response = send_photo(game, key=key)
 
     assert_error(response, HTTPStatus.SERVICE_UNAVAILABLE, ErrorCode.OCR_BUSY)
+    # the refused upload flushed last_activity_at; closing the session undoes it after a request,
+    # and this test shares its session
+    db.rollback()
     db.expire_all()
     row = location_at(game, 1, db)
     assert (reads, row.attempts_used, attempts_of(row, db)) == ([], 0, [])
     assert list(stored_media_dir.iterdir()) == []  # no photo saved
-    assert game.last_activity_at == AN_HOUR_AGO  # rolled back: not a game action
+    # not a game action
+    assert game.last_activity_at == AN_HOUR_AGO
     assert send_photo(game, key=key).json()["attempt"] == 1  # sent again once there is room
 
 

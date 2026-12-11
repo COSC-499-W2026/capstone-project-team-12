@@ -140,8 +140,6 @@ def test_refused_shuffles_are_409(
     code: ErrorCode,
 ) -> None:
     student, game = playing(**fields)
-    # saved already, so a rolled-back refusal does not remove the game
-    db.commit()
 
     assert_error(post(student, game.id, {"shuffles_used": game.shuffles_used}), 409, code)
     db.refresh(game)
@@ -190,15 +188,12 @@ def test_shuffles_used_is_required_and_not_negative(
 
 
 def test_another_students_game_or_an_unknown_id_is_404(
-    db: Session,
     post: Callable[..., Response],
     make_user: Callable[..., User],
     playing: Callable[..., tuple[User, GameSession]],
     assert_error: Callable[..., None],
 ) -> None:
     student, game = playing()
-    # saved already, so a rolled-back 404 does not remove the account
-    db.commit()
 
     assert_error(post(make_user(), game.id), 404, ErrorCode.NOT_FOUND)
     assert_error(post(student, uuid4()), 404, ErrorCode.NOT_FOUND)
@@ -235,8 +230,6 @@ def test_not_enough_content_is_409_and_changes_nothing(
     transaction_calls: list[str],
 ) -> None:
     student, game = playing()
-    # saved already, so a rolled-back refusal does not remove the game
-    db.commit()
     before = _location_rows(db, game)
     # only the game's two locations stay playable, so the draw fails before any write
     in_game = db.scalars(
@@ -251,7 +244,7 @@ def test_not_enough_content_is_409_and_changes_nothing(
     db.refresh(game)
     assert (game.state, game.shuffles_used) == (SessionState.ACTIVE, 0)
     assert _location_rows(db, game) == before
-    assert "rollback" in transaction_calls
+    assert "rollback" not in transaction_calls
     assert "commit" not in transaction_calls
 
 
@@ -269,8 +262,6 @@ def test_a_missing_recording_is_404_and_changes_nothing(
     transaction_calls: list[str],
 ) -> None:
     student, game = playing()
-    # saved already, so a rolled-back 404 does not remove the game
-    db.commit()
     before = _location_rows(db, game)
     # the recording is looked up before the old rows are marked shuffled
     monkeypatch.setattr(shuffle, "get_audio_service", lambda: _WithoutRecordings())
@@ -281,7 +272,7 @@ def test_a_missing_recording_is_404_and_changes_nothing(
     db.refresh(game)
     assert (game.state, game.shuffles_used) == (SessionState.ACTIVE, 0)
     assert _location_rows(db, game) == before
-    assert "rollback" in transaction_calls
+    assert "rollback" not in transaction_calls
     assert "commit" not in transaction_calls
 
 
