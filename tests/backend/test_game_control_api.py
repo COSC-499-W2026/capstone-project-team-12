@@ -280,12 +280,14 @@ def test_a_reset_that_cannot_save_the_new_game_is_not_counted(
     playable_location_ids: Callable[..., list[UUID]],
     monkeypatch: pytest.MonkeyPatch,
     assert_error: Callable[..., None],
+    transaction_calls: list[str],
 ) -> None:
     playable_location_ids()
     student = make_user()
     game = make_game_session(student)
-    # the game is already saved, so the route's rollback only undoes this reset
+    # the game is already saved, so the rollback below only undoes this reset
     db.commit()
+    transaction_calls.clear()
 
     def fail(*_args: object, **_kwargs: object) -> None:
         raise AppError(ErrorCode.SESSION_ALREADY_OPEN)
@@ -293,6 +295,10 @@ def test_a_reset_that_cannot_save_the_new_game_is_not_counted(
     monkeypatch.setattr("app.game.control.save_new_game", fail)
 
     assert_error(post(student, game.id, "reset"), 409, ErrorCode.SESSION_ALREADY_OPEN)
+    # the reset ended the game before it failed. Closing the session rolls that back after a
+    # request; the test shares its session, so it does it here
+    assert "commit" not in transaction_calls
+    db.rollback()
     db.refresh(game)
     assert (game.state, game.end_reason) == (SessionState.ACTIVE, None)
     resets = db.scalar(
@@ -388,8 +394,6 @@ def test_another_students_game_or_an_unknown_id_is_404(
 ) -> None:
     student = make_user()
     game = make_game_session(student)
-    # saved already, so a rolled-back 404 does not remove the account
-    db.commit()
 
     assert_error(post(make_user(), game.id, action), 404, ErrorCode.NOT_FOUND)
     assert_error(post(student, uuid4(), action), 404, ErrorCode.NOT_FOUND)

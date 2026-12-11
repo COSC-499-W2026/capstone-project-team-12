@@ -5,7 +5,7 @@ first, then add it here.
 
 The sign photo (A10; spec Stage 2): `game.photo` calls these and owns the order, the locks and
 which result counts; verification never imports game. `read_photo` and `prepare_photo` check and
-re-encode the upload (`images`); `find_replay`, `reserve_attempt`, `record_result`,
+re-encode the upload (`images`); `find_replay`, `key_was_used`, `reserve_attempt`, `record_result`,
 `save_response` and `discard` keep its attempt record (`attempts`, which says what each one
 expects locked); `admit_photo` gives the upload a place in the process's OCR queue, and its
 `PhotoTicket` reads the photo by OCR (`read_sign`, in `verify`) in one of the queue's reading
@@ -21,6 +21,7 @@ from app.verification.attempts import (
     PendingAttempt,
     discard,
     find_replay,
+    key_was_used,
     record_result,
     reserve_attempt,
     save_response,
@@ -41,6 +42,7 @@ __all__ = [
     "delete_user_photos",
     "discard",
     "find_replay",
+    "key_was_used",
     "ocr_busy",
     "prepare_photo",
     "purge_old_photos",

@@ -36,8 +36,7 @@ def pause_game(student_id: UUID, game_id: UUID, db: Session) -> PausedGame:
 
     Pausing a paused game changes nothing. Raises 404 NOT_FOUND for another student's game, and
     409 SESSION_NOT_ACTIVE for a finished game or one that has been idle for the limit, which is
-    expired first. The changes are flushed; doesn't commit. The caller commits before re-raising
-    that 409, or closing the session rolls the expiry back.
+    expired first. The changes are flushed; doesn't commit.
     """
     game = lock_open_game(student_id, game_id, db)
     if game.state == SessionState.ACTIVE:
@@ -51,8 +50,7 @@ def resume_game(student_id: UUID, game_id: UUID, db: Session) -> GameStatus:
     """Resume the student's paused game where it was left.
 
     Resuming an active game changes nothing. The same errors as pause_game. The changes are
-    flushed; doesn't commit. On the idle 409 the expiry is already in this session, so the caller
-    commits before re-raising it, or closing the session rolls the expiry back.
+    flushed; doesn't commit.
     """
     game = lock_open_game(student_id, game_id, db)
     if game.state == SessionState.PAUSED:
@@ -139,12 +137,29 @@ def lock_open_game(student_id: UUID, game_id: UUID, db: Session) -> GameSession:
     Raises 404 NOT_FOUND for another student's game or an unknown id, and 409
     SESSION_NOT_ACTIVE for a finished game or one that has been idle for the limit.
     """
-    # An idle game is expired here and not committed: the caller commits before re-raising the 409.
+    # `play` has already committed an idle game's expiry; this catches one that went idle since.
+    # That late expiry is rolled back with the 409, and the next request or expire-sessions saves
+    # it with the same ended_at.
     game = lock_game(student_id, game_id, db)
     expire_if_idle(game, db)
     if game.state not in OPEN_SESSION_STATES:
         raise session_not_active(game, "The game has ended")
     return game
+
+
+def expire_game_if_idle(student_id: UUID, game_id: UUID, db: Session) -> bool:
+    """Expire the student's game if it is idle; True if this call ended it. Doesn't commit.
+
+    A missing or another student's game is left for the action to refuse (404).
+    """
+    game = db.scalar(
+        select(GameSession)
+        .where(GameSession.id == game_id, GameSession.student_id == student_id)
+        .execution_options(populate_existing=True)
+    )
+    if game is None or game.state not in OPEN_SESSION_STATES:
+        return False
+    return expire_if_idle(game, db)
 
 
 def lock_game(student_id: UUID, game_id: UUID, db: Session) -> GameSession:

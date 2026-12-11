@@ -51,6 +51,7 @@ from app.verification.interface import (
     admit_photo,
     discard,
     find_replay,
+    key_was_used,
     ocr_busy,
     prepare_photo,
     read_photo,
@@ -114,6 +115,11 @@ class PhotoOutcome:
     feedback: tuple[FeedbackPhrase, ...]
     # the game summary once this photo completed the game; else None
     summary: GameSummary | None
+
+
+def photo_key_used(game_id: UUID, key: str | None, db: Session) -> bool:
+    """Whether the upload may replay: its Idempotency-Key has a stored response in this game."""
+    return key is not None and key_was_used(game_id, key, db)
 
 
 def begin_photo(
@@ -223,10 +229,10 @@ def finish_photo(
     stored for replays and returned.
 
     409 STATE_CHANGED if the location left Stage 2 during OCR (shuffled, A9); 409
-    SESSION_NOT_ACTIVE if the game ended meanwhile (or expired: the caller commits); 503
+    SESSION_NOT_ACTIVE if the game ended meanwhile (or expired); 503
     OCR_BUSY (with Retry-After) if the run is past the timeout. The first and last are proposed
     (A10 plan Q2): the spec only says the result is dropped. Nothing is counted then, and the
-    caller rolls back (except SESSION_NOT_ACTIVE) and calls `release_photo` in a new
+    caller rolls back and calls `release_photo` in a new
     transaction, which also redoes a release `record_result` made here. 403 ACCOUNT_DISABLED if
     the account was deactivated or deleted while the photo was read (deleting it already released
     the attempt). Flushed; doesn't commit.
@@ -253,7 +259,7 @@ def lock_photo_location(student_id: UUID, game_id: UUID, db: Session) -> Session
     """The current location, locked, before a new photo of it is read (spec Stage 2, step 2).
 
     404 NOT_FOUND for another student's game; 409 SESSION_NOT_ACTIVE for a finished or paused
-    game, or one idle for the limit (expired here: the caller commits before re-raising); 409
+    game, or one idle for the limit; 409
     INVALID_STAGE unless the location is in Stage 2; 409 ATTEMPTS_EXHAUSTED once
     max_photo_attempts are used (only after the setting was lowered mid-game, since the last
     attempt fails the location). An upload is a game action: sets last_activity_at. Flushed;

@@ -3,8 +3,8 @@ results dropped during OCR).
 
 OCR is replaced by a fake `read_text` that returns fixed text boxes (`ocr_reads`), so no model is
 loaded; it can also change the game while it "reads", as another request would between the two
-transactions. The game rows are committed before each request (`saved_game`), so a refusal's
-rollback only undoes the request. The fixtures are in verification_fixtures.py.
+transactions. The game rows are committed before each request (`saved_game`), so the rollback of a
+failed upload only undoes the request. The fixtures are in verification_fixtures.py.
 """
 
 from collections.abc import Callable
@@ -18,16 +18,23 @@ from httpx2 import Response
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from verification_fixtures import AN_HOUR_AGO, attempts_of, jpeg, location_at
+from verification_fixtures import AN_HOUR_AGO, NOW, attempts_of, jpeg, location_at
 
 from app.config import get_settings
 from app.errors import STATUS, ErrorCode
 from app.game import photo as game_photo
 from app.game.control import quit_game
+from app.game.sessions import session_idle_limit
 from app.game.shuffle import shuffle_game
 from app.models.accounts import User
 from app.models.engagement import PointsLedger
-from app.models.enums import LocationStatus, PhotoAttemptStatus, SessionState, UserRole
+from app.models.enums import (
+    LocationStatus,
+    PhotoAttemptStatus,
+    SessionEndReason,
+    SessionState,
+    UserRole,
+)
 from app.models.game import GameSession, SessionLocation
 from app.models.verification import PhotoAttempt
 from app.services.uploads import BYTES_PER_MB
@@ -233,10 +240,14 @@ def test_a_refused_file_uses_no_attempt(
     assert_error(send_photo(game, data, key), status, code)
 
     assert reads == []
+    # the refused upload flushed last_activity_at; closing the session undoes it after a request,
+    # and this test shares its session
+    db.rollback()
     db.expire_all()
     assert location_at(game, 1, db).attempts_used == 0
     assert attempts_of(location_at(game, 1, db), db) == []
-    assert game.last_activity_at == AN_HOUR_AGO  # rolled back: not a game action
+    # not a game action
+    assert game.last_activity_at == AN_HOUR_AGO
     commits = transaction_calls.count("commit")
     # a photo sent again gets the first attempt, with the same key if it had one
     assert send_photo(game, key=key).json()["attempt"] == 1
@@ -308,6 +319,47 @@ def test_a_repeated_key_returns_the_first_response_and_uses_no_attempt(
     row = location_at(game, 1, db)
     assert row.attempts_used == attempts_used + 1 and len(attempts_of(row, db)) == 1
     assert ledger_points(row, db) == ([100] if sign == "SCI 333" else [])
+
+
+def test_a_new_key_on_a_game_idle_for_the_limit_expires_it_and_is_409(
+    db: Session,
+    send_photo: Callable[..., Response],
+    saved_game: Callable[..., GameSession],
+    assert_error: Callable[[Response, int, ErrorCode], None],
+    transaction_calls: list[str],
+) -> None:
+    game = saved_game(last_activity_at=NOW - session_idle_limit() - timedelta(minutes=1))
+    transaction_calls.clear()
+
+    assert_error(send_photo(game, key=KEY), HTTPStatus.CONFLICT, ErrorCode.SESSION_NOT_ACTIVE)
+
+    assert transaction_calls.count("commit") == 1
+    # closing the session after a request rolls back what wasn't committed
+    db.rollback()
+    db.refresh(game)
+    assert (game.state, game.end_reason) == (SessionState.ABANDONED, SessionEndReason.EXPIRED)
+
+
+def test_a_replay_on_a_game_idle_for_the_limit_changes_nothing(
+    db: Session,
+    send_photo: Callable[..., Response],
+    saved_game: Callable[..., GameSession],
+    ocr_reads: Callable[..., list[int]],
+    transaction_calls: list[str],
+) -> None:
+    game = saved_game(locations=2)
+    ocr_reads(("SCI 333", 0.92))
+    first = send_photo(game, key=KEY)
+    game.last_activity_at = NOW - session_idle_limit() - timedelta(minutes=1)
+    db.commit()
+    commits = transaction_calls.count("commit")
+
+    again = send_photo(game, key=KEY)
+
+    assert again.json() == first.json()
+    assert transaction_calls.count("commit") - commits == 1
+    db.refresh(game)
+    assert game.state == SessionState.ACTIVE
 
 
 # Which uploads are refused is reserve_attempt's rule (test_photo_attempts.py); one case shows the

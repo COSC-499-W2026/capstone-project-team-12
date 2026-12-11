@@ -43,6 +43,7 @@ from app.game.interface import (
     Stage,
     begin_photo,
     finish_photo,
+    photo_key_used,
     read_photo_sign,
     release_photo,
 )
@@ -158,12 +159,24 @@ def upload_photo(
     for a disabled account. 429 RATE_LIMITED over 10 uploads a minute (by default), refused
     files included.
     """
-    begun = play(lambda: begin_photo(user.id, game_id, photo.file, idempotency_key, db), db)
+    # a replay of a used key changes nothing, so it doesn't expire an idle game first
+    begun = play(
+        user.id,
+        game_id,
+        lambda: begin_photo(user.id, game_id, photo.file, idempotency_key, db),
+        db,
+        expire_first=not photo_key_used(game_id, idempotency_key, db),
+    )
     if isinstance(begun, PhotoReplay):
         return JSONResponse(begun.body)
     try:
         reading = read_photo_sign(begun)
-        body = play(lambda: finish_photo(user.id, game_id, begun, reading, _response_body, db), db)
+        body = play(
+            user.id,
+            game_id,
+            lambda: finish_photo(user.id, game_id, begun, reading, _response_body, db),
+            db,
+        )
     except Exception:
         _release(begun, db)
         raise
