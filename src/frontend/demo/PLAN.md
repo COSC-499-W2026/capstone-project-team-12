@@ -1,88 +1,111 @@
-# Presentation demo plan (Dec 2026)
+# M1 deliverable demo plan (Dec 2026)
 
-This replaces the Nov 19 client demo plan (`git show 9df5515:src/frontend/demo/PLAN.md`). The page is the same one, on today's `main`, with the screens the backend has gained since. Items marked **TBD** are still open.
+This replaces the presentation plan (`git show origin/demo/presentation:src/frontend/demo/PLAN.md`). The page is the same one on today's `main`, with the screens the backend has gained since: three difficulty levels, audio problem reports, TA invitations, the content manager pages and the admin pages. Items marked **TBD** are still open.
 
-## 1. Goal and rules
+## 1. Rules from the milestone
 
-- A recorded demo of about 5 minutes, played while we talk. It shows a student playing and a teacher reading the results, on the real backend.
-- The page shows only what `main` does. Backend features without a screen go on slides after the demo (section 6); nothing is faked.
-- Backend: `main`, plus the demo data loader on this branch (`src/backend/app/demo_data.py`). Frontend: `src/frontend/demo/`. The branch `demo/presentation` is never merged into `main`.
+- **One command to run.** `docker compose up -d --build` starts the API, the database, the jobs, Mailpit and the page (nginx at http://localhost:5173). No Node.js needed. It must work from a clean clone on one Mac (arm64) and one Windows machine (amd64): every image we use is built for both.
+- **The video shows only what `main` does.** The page calls the real API; nothing is faked. The demo data loader (`src/backend/app/demo_data.py`) and the page live on this branch only.
+- **Every feature in the video is a row of the traceability matrix** (receipts B9, `docs/milestone-1-receipts.md` on `docs/milestone-receipts`), with its requirement, the PR on `main` and its test. The table in section 3 gives the requirement and the PRs for each step, so the matrix can copy them.
+- **Receipts are backend only.** The page is a demo and isn't merged into `main`, so it has no frontend receipts.
+- **Video at most 10 minutes**, shared with the client.
 
 ## 2. Setup
 
-- Start everything with the README's "Quick start": the accounts, the five locations with their recordings, and "JAPN 101 Demo" with ten classmates who have played load on their own.
-- Accounts (password `Demo1234`): `teacher@demo.co` on the laptop, `student@demo.co` on the phone. The student starts outside every Japanese class, so they can join live.
-- Recordings are VOICEVOX:春日部つむぎ, Japanese Basic and Advancing, so the page offers both.
-- Where we record: **TBD.** On campus with the real entrances, or at home with `DEMO_ENTRANCE` set to where we stand and the room numbers printed on paper.
-- Recording machine and phone: **TBD.**
+- Start with the README's "Quick start". Everything below loads on its own.
+- Accounts (password `Demo1234`): `teacher@demo.co` (owner of the class, with content rights), `ta@demo.co` (a student in no class, invited as TA live: TAs are usually students), `admin@demo.co`, `student@demo.co` (in no class, joins live) and the classmates `s1@demo.co` to `s10@demo.co`.
+- Content: Basic has 11 locations (SCI 125-129, SCI 133-136, SCI 142, LIB 312); Basic draws from one building, so a game gets five of the ten in Science and shuffle has spares. Advancing and Challenging have five each (SCI 125, 129, 133, 136, LIB 312). COM 312 and COM 316 have no recordings, so the coverage report shows them as not playable. Recordings: VOICEVOX:春日部つむぎ.
+- Class "JAPN 101 Demo": the ten classmates have each played one game (eight Basic, one Advancing, one Challenging), and three reported an audio problem.
+- Where we record: **TBD** (campus with the real entrances, or at home with `DEMO_ENTRANCE`). Recording machine and phone: **TBD**.
 
-## 3. Flow to record (about 5 minutes)
+## 3. Flow to record (about 9 minutes)
+
+Req: the requirement in the spec's table (R1-R12); features beyond it are named by their item (A-number). PRs: the main ones on `main`; the matrix adds the test files.
 
 ### Act 1: teacher (laptop, about 1 minute)
 
-| # | Step | What the audience sees | API |
-|---|---|---|---|
-| T1 | My classes | "JAPN 101 Demo" with the ten classmates | `GET /teacher/classes` |
-| T2 | Access code | Generate a code, large on screen; the list shows how often each code was used | `POST` and `GET /teacher/classes/{id}/access-codes` |
+| # | Step | What the audience sees | API | Req | PRs |
+|---|---|---|---|---|---|
+| T1 | My classes | "JAPN 101 Demo" | `GET /teacher/classes` | R9 | #222, #262 |
+| T2 | Access code | Generate a code, large on screen, with its use count | `POST`/`GET /teacher/classes/{id}/access-codes` | R9 | #263, #425 |
+| T3 | Invite a TA | Invite `ta@demo.co`; status and expiry | `POST /teacher/classes/{id}/staff` | A26 | #481, #482 |
 
-### Act 2: student (phone, about 3 minutes)
+### Act 2: student (phone, about 3.5 minutes)
 
-| # | Step | What the audience sees | API |
-|---|---|---|---|
-| S1 | Join a class | The button beside "Hi, student"; type the code from T2 | `POST /me/classes/join` |
-| S2 | Home | Class name, level, points, streak, today's challenges, every badge (tap one for its condition) | `GET /me/profile`, `/me/engagement`, `/me/achievements` |
-| S3 | Start a game | Basic, in the class | `POST /games` |
-| S4 | Clue | Tap Start, then Replay once; both are counted for the teacher | `POST /games/{id}/clue-plays` |
-| S5 | Stage 1 | Walk; voice feedback only; "I'm here" when close | `POST .../navigation/ping`, `.../confirm-arrival` |
-| S6 | Photo | Live camera, the OCR result and the spoken feedback | `POST .../verification/photo` |
-| S7 | Quit and reward | Quit after the first location; points, level and badges from the summary | `POST /games/{id}/quit`, `GET /games/{id}/summary` |
-| S8 | Leaderboard and history | The class's ranking with the student in it; the game and personal statistics | `GET /classes/{id}/leaderboard`, `/me/games`, `/me/statistics` |
+| # | Step | What the audience sees | API | Req | PRs |
+|---|---|---|---|---|---|
+| S1 | Join | Type the code from T2 | `POST /me/classes/join` | R12 | #193, #419 |
+| S2 | Home | Level, points, streak, daily challenges, badges | `GET /me/engagement`, `/me/achievements` | R8 | #432, #503 |
+| S3 | New game | The three levels in the picker; start **Basic** | `POST /games` | R6, R10 | #187, #475, #499 |
+| S4 | Clue | Start, then Replay; audio only, never text | `POST /games/{id}/clue-plays` | R2 | #447 |
+| S5 | Shuffle | Confirm; the unfinished locations are replaced by others in the same building (once: Science has ten) | `POST /games/{id}/shuffle` | R11 | #283, #284 |
+| S6 | Stage 1 | Walk; voice feedback only; "I'm here" | `.../navigation/ping`, `.../confirm-arrival` | R4, R7 | #305, #308, #309 |
+| S7 | Photo | Live camera, OCR result, spoken feedback | `POST .../verification/photo` | R5, R7 | #387, #495, #510 |
+| S8 | Report audio | Report the clue: "Can't hear it clearly" | `POST /games/{id}/audio-report` | A29 | #567, #582 |
+| S9 | Reset | Confirm; a new game with the same class and level and a fresh draw (3 a day) | `POST /games/{id}/reset` | R11 | #279, #280 |
+| S10 | Quit and reward | Points, level, badges and streak from the summary | `POST .../quit`, `GET .../summary` | R8 | #277, #351, #581 |
+| S11 | Leaderboard and history | The class ranking; the game and personal statistics | `GET /classes/{id}/leaderboard`, `/me/games`, `/me/statistics` | R8 | #363, #349, #432 |
 
-### Act 3: teacher (laptop, about 1 minute)
+Not recorded but on the page: pause and resume, Advancing and Challenging games, Practice mode, the profile (switch class, leave, Practice language, password), forgot password and resend verification.
 
-| # | Step | What the audience sees | API |
-|---|---|---|---|
-| T3 | Analytics | Success rate, attempts, time and average clue plays per location | `GET /teacher/classes/{id}/analytics` |
-| T4 | Students | Points, clue plays, streak, difficulty hints; Remove and Restore | `GET /teacher/classes/{id}/students` |
-| T5 | Clue plays | Who replayed which clue, for a date range | `GET /teacher/classes/{id}/clue-plays` |
-| T6 | Export | Participation CSV | `GET /teacher/classes/{id}/participation.csv` |
+### Act 3: teacher (laptop, about 1.5 minutes)
 
-Not recorded, but on the page: Profile (classes, leaving a class, Practice language, password), forgot and reset password, archiving a class (it can't be undone, so try it only on a class made for that).
+| # | Step | What the audience sees | API | Req | PRs |
+|---|---|---|---|---|---|
+| T4 | Analytics | Success rate, attempts, time, clue plays per location | `GET /teacher/classes/{id}/analytics` | R9 | #367, #447 |
+| T5 | Students | Points, clue plays, streak, difficulty hints; Remove and Restore | `GET /teacher/classes/{id}/students` | R9 | #370, #422, #543 |
+| T6 | Clue plays and CSV | Who replayed which clue; the participation CSV | `.../clue-plays`, `.../participation.csv` | R9 | #448, #501 |
+| T7 | TA accepts | `ta@demo.co` (a student) accepts on Home; Teaching appears in the menu and the class opens with locations shown by id, since room numbers are the answers | `GET /me/invitations`, `POST .../accept` | A26 | #484, #466 |
+
+### Act 4: content manager (laptop, about 1.5 minutes, as `teacher@demo.co`)
+
+| # | Step | What the audience sees | API | Req | PRs |
+|---|---|---|---|---|---|
+| C1 | Coverage | Playable locations per level; COM 312/316 have no recording | `GET /content/coverage` | R3, R6 | #285, #295 |
+| C2 | Audio reports | The reports by clip (S8 among them); Resolve one | `GET /content/audio-reports`, `POST .../resolve` | A29 | #583, #584 |
+| C3 | Location | Edit a location's accepted answers; upload a recording | `PUT /content/locations/{id}`, `POST .../audio` | R3 | #223, #226, #292 |
+| C4 | Import | Locations CSV with "Check only", then a clue zip | `POST /content/import/...` | R3 | #287, #301, #303 |
+
+### Act 5: admin (laptop, about 1 minute, as `admin@demo.co`)
+
+| # | Step | What the audience sees | API | Req | PRs |
+|---|---|---|---|---|---|
+| D1 | New teacher | Create one; the set-password email in Mailpit | `POST /admin/staff` | A27 | #439, #504 |
+| D2 | Account support | Find a student; correct the email, send a reset link | `GET /admin/users`, `PATCH`, `.../reset-link` | A27 | #505 |
+| D3 | Class transfer | Give "JAPN 101 Demo" to the new teacher | `POST /admin/classes/{id}/transfer` | A27 | #506 |
+| D4 | Privacy | Export a student's data; deactivate a teacher | `.../export`, `.../deactivate` | A21, A27 | #458, #459, #445 |
+
+Not recorded but on the page: delete (anonymise) an account, content rights on and off.
 
 ## 4. Spec rules the page keeps
 
-- The clue is audio only and never shown as text.
-- Stage 1 guidance is voice only: no direction, distance, colour or text hint; the page plays feedback only when the API returns `speak: true`.
-- Audio starts from a tap (Start, Next location); clips go through one queue so they never overlap; Replay works at any time, and an expired link is fetched again from current-location.
-- The photo comes from a live in-app camera (`getUserMedia`) with a framing guide. No gallery upload and no file-picker fallback. The client resizes it to at most 1600 px JPEG before upload (the server refuses files over 5 MB).
-- Permission prompts, errors and the Reset/Quit confirmations are bilingual: Japanese first, English underneath.
-- Login, registration and join-a-class are in English.
-- Large touch targets (at least 44 px).
-- Report audio problem: the button next to Replay and its dialog (four reasons, an optional note, always in English) are on the game screen, so viewers can see the feature. The backend has no report endpoint yet, so Send only says that reports aren't sent in this demo; nothing is faked.
+- The clue is audio only and never shown as text. Stage 1 guidance is voice only: no direction, distance, colour or text hint; feedback plays only when the API returns `speak: true`.
+- Audio starts from a tap; clips go through one queue so they never overlap; Replay works at any time, and an expired link is fetched again.
+- The photo comes from a live in-app camera (`getUserMedia`), no gallery or file picker; resized to at most 1600 px JPEG before upload.
+- Shuffle, Reset and Quit ask for confirmation; permission prompts and errors are bilingual (Japanese first). Login, registration, join and the report dialog are in English.
+- Report audio problem covers the clip that played last: the current clue, or the feedback phrase by its code. A second report of the same clip the same day gets 409 ALREADY_REPORTED.
 
-Left out of the page, although the backend has them: Idempotency-Key on photo uploads, TA invitations, the admin API (staff accounts, account support, class transfer, privacy export and anonymisation). Not on `main` yet: the streak in the game summary (#348), Basic games in one building (#434), audio problem reports.
+Left out of the page: Idempotency-Key retries on photo uploads (the page sends one key per photo), and the jobs (expire-sessions, purge-media, send-emails), which run in the scheduler container.
 
 ## 5. Before recording
 
-1. A clean start: `docker compose down -v`, `docker compose up -d --build`, and wait for `demo-games` to exit with code 0.
-2. Start Vite and, for the phone, the tunnel; allow location and camera on the phone once.
-3. Check that `student@demo.co` is in no Japanese class. After a rehearsal, leave the class on the Profile page, or start clean again.
+1. A clean start: `docker compose down -v`, `docker compose up -d --build`, and wait until `docker compose ps -a demo-games` shows `Exited (0)` (about 7 minutes: every classmate's photo goes through OCR). Start this at least 10 minutes before recording.
+2. For the phone, start the tunnel and allow location and camera once.
+3. `student@demo.co` must be in no Japanese class, and `ta@demo.co` must have no answered invitation: after a rehearsal, start clean again (step 1).
 4. Take one photo before recording: the first OCR read after the API starts takes about 15 s.
-5. Keep a second student ready (any of `s1@demo.co` to `s10@demo.co` can leave the class on Profile and join again).
+5. Keep Mailpit (http://localhost:8025) open in a tab for D1 and D2.
 
-## 6. Shown on slides after the demo
+## 6. Submission checklist
 
-Things the client didn't ask for that we designed and built on `main`. Each speaker presents their own; who presents what is **TBD**.
-
-1. Accounts and email: verification and reset links through an outbox sent every minute with retries, refresh token rotation, change password, TA invitations by email.
-2. Admin and privacy: staff accounts, deactivation, account lookup and email correction, reset links, class transfer, an audit log, `create-admin`; data export and anonymisation.
-3. Fair play: no rerolling by quitting, shuffle and reset limits, idle games expire, speed flags, live camera only with an EXIF flag, rate limits and size limits.
-4. Teacher and student tools: Practice mode, archive, remove and restore, code rotation, the leaderboard switch, clue-play reports, difficulty hints, personal statistics, daily challenges.
-5. Reliability and content: a photo retried after a network drop is counted once (Idempotency-Key), OCR never holds a database lock, bulk imports with a dry run, only locations with all their audio are drawn, one command to start, and the component rule checked in CI.
+- [ ] A clean clone runs with the README's Quick start on one Mac and one Windows machine (#17).
+- [ ] Every step recorded in the video is in the traceability matrix with its PRs and tests (B9, owner Eddy).
+- [ ] The video is at most 10 minutes and shows only steps from section 3.
+- [ ] Receipts say the frontend is a demo, not merged into `main`.
+- [ ] Rubric checked item by item and submitted before the deadline (#38).
 
 ## 7. Who does what
 
-**TBD** once everyone has run the branch. So far: Mia, the page and the demo data; Eddy, the photo module.
+**TBD.** So far: Mia, the page and the demo data; Eddy, the photo module and the traceability matrix.
 
 ## 8. Photo module contract
 
@@ -92,7 +115,7 @@ takePhoto({ gameId, api, audio, container, attemptsLeft }) -> Promise<PhotoRespo
 
 - `container`: the module renders the camera and results inside it; the game screen clears it afterwards.
 - Upload with `api.upload(`/games/${gameId}/verification/photo`, formData)`, field `photo`. `api` adds the token.
-- Show each result (`match` / `unclear` / `no_match`) with an animation, play `response.feedback` (a list of `{code, audio_url}`) with `audio.playAll(...)`, and show `attempts_remaining`.
+- Show each result (`match` / `unclear` / `no_match`), play `response.feedback` (a list of `{code, audio_url}`) with `audio.playAll(...)`, and show `attempts_remaining`.
 - While `location_result` is null, the location is still open: let the student retake.
-- Resolve with the last response once `location_result` isn't null; the game screen then goes to `next`, or to the reward screen when `next` is null. In the demo the student quits from `next`.
+- Resolve with the last response once `location_result` isn't null; the game screen then goes to `next`, or to the reward screen when `next` is null.
 - Let API errors throw; the game screen shows them.

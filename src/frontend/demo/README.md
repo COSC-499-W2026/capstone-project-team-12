@@ -1,68 +1,77 @@
-# Presentation demo page
+# M1 deliverable demo page
 
-A single web page for the November 2026 client demo and the final presentation, built only on the real backend API. It shows a student's game and the teacher screens with a placeholder style; the real frontend (React, Milestone 2) comes later. This branch (`demo/presentation`, from `demo/client-demo` on today's `main`) is not merged into `main`.
+A single web page for the final milestone video, built only on the real backend API. It shows a student's game, the teacher screens, the content manager pages and the admin pages, with a placeholder style; the real frontend (React, Milestone 2) comes later. This branch (`demo/m1-deliverable`, `demo/presentation` merged onto today's `main`) is never merged into `main`.
 
-The demo plan, the flow and who does what are in [PLAN.md](PLAN.md).
+The recording plan, the traceability columns and the submission checklist are in [PLAN.md](PLAN.md).
 
-## Quick start (teammates)
+## Quick start
 
-You need Docker Desktop and Node.js (for `npx`); `cloudflared` only to play on a phone. From the repo root:
+You need Docker Desktop (Mac or Windows); `cloudflared` only to play on a phone. From the repo root:
 
 ```
-git fetch origin && git switch demo/presentation
+git fetch origin && git switch demo/m1-deliverable
 cp -n .env.example .env
 docker compose down -v
 docker compose up -d --build
 docker compose logs -f demo-games
 ```
 
+Then open http://localhost:5173 and log in with an account from "Demo data".
+
 - **Already have a `.env`?** `cp -n` leaves it as it is, so add the line `LOAD_DEMO_DATA=true` to it yourself. Without it everything starts but no demo data is loaded, and nothing says so.
 - **`docker compose down -v` deletes your local database** (and the uploaded media). Do it once on this branch: a database migrated on another branch makes the API fail with `Can't locate revision`.
-- **Wait for `demo-games`.** It plays the ten classmates' games (a few minutes, every photo goes through OCR) and ends with `demo-games-1 exited with code 0`. Press Ctrl+C to stop following the log.
+- **Wait for `demo-games`.** The API is up after about 30 s, but `demo-games` then plays the ten classmates' games, and every photo goes through OCR: about 7 minutes on an M-series MacBook Air, likely longer on a slower machine. If you follow the log while it finishes, it ends with `demo-games-1 exited with code 0`; once it has finished, `docker compose logs` no longer prints that line, so check `docker compose ps -a demo-games`, which shows `Exited (0)`. Press Ctrl+C to stop following the log. You can log in meanwhile, but the class's leaderboard, analytics and audio reports fill up only as the games finish.
 
-Then start the page (step 2 below) and log in with an account from "Before you can play".
+## What runs
 
-## Run it
+| Container | What it does | Address |
+|---|---|---|
+| `web` | This page (nginx), forwarding `/api/` to the API so both share one origin | http://localhost:5173 |
+| `api` | The backend on `main`; loads the demo data on start | http://localhost:8000/docs |
+| `demo-games` | Plays the classmates' games once, then exits | |
+| `scheduler` | Sends emails, expires idle games, purges old photos | |
+| `mailpit` | Catches every email (verification, reset, set-password, TA invitations) | http://localhost:8025 |
+| `db` | PostgreSQL 16 | |
 
-1. Start the backend from the repo root. Rebuild the image whenever the backend code changed, or the API container can fail on a migration it doesn't know:
+Rebuild whenever the backend or the page changed: `docker compose up -d --build`. `curl http://localhost:8000/health` should return `{"status":"ok"}`.
 
-   ```
-   docker compose up -d --build
-   docker compose ps
-   ```
+**On a phone**, use HTTPS: browsers only allow location and camera on secure pages. With the containers up:
 
-   `curl http://localhost:8000/health` should return `{"status":"ok"}`.
+```
+cloudflared tunnel --url http://localhost:5173
+```
 
-2. Start the page:
+Open the `https://...trycloudflare.com` address it prints (it changes on every run). The phone doesn't need to be on the same Wi-Fi.
 
-   ```
-   cd src/frontend/demo
-   npx vite@6.0.11 --config vite.config.mjs
-   ```
+**Editing the page** needs no rebuild if you use Vite instead of the `web` container: `cd src/frontend/demo && npx vite@6.0.11 --config vite.config.mjs` serves it at http://localhost:5174 with the same `/api/` forwarding. Email links still open port 5173 (`APP_BASE_URL`).
 
-   Open http://localhost:5173. Vite forwards `/api/` to the backend at `http://127.0.0.1:8000` (set `API_URL` to change it), so the page and the API share one origin, as they will behind nginx in production.
+## Demo data
 
-3. On a phone, use HTTPS: browsers only allow location and camera on secure pages. In a second terminal, with Vite still running:
+With `LOAD_DEMO_DATA=true` in `.env`, the API loads it when it starts (`src/backend/app/demo_data.py`, files in `src/backend/demo_data/`). All passwords are `Demo1234`.
 
-   ```
-   cloudflared tunnel --url http://localhost:5173
-   ```
+| Account | Role | Use |
+|---|---|---|
+| `teacher@demo.co` | staff, content rights | Owns "JAPN 101 Demo"; teacher and content manager pages |
+| `ta@demo.co` | student | In no class; the teacher invites them as TA, they accept on Home and get the Teaching pages |
+| `admin@demo.co` | admin | Account support, staff accounts, class transfer, export |
+| `student@demo.co` | student | In no class, joins live with an access code |
+| `s1@demo.co` to `s10@demo.co` | students | Classmates who have played |
 
-   Open the `https://...trycloudflare.com` address it prints (it changes on every run). The phone doesn't need to be on the same Wi-Fi. For a quick look without location or camera, the `Network:` address Vite prints works on the same Wi-Fi.
+- **Content** (Japanese): Basic has 11 locations (SCI 125-129, SCI 133-136, SCI 142, LIB 312); Advancing and Challenging have 5 (SCI 125, 129, 133, 136, LIB 312); all 13 feedback phrases. COM 312 and COM 316 are in `locations.csv` without recordings, so they show as not playable on the coverage page. Recordings are made with VOICEVOX:春日部つむぎ.
+- **Class** "JAPN 101 Demo": each classmate has played one game (eight Basic, one Advancing, one Challenging), and three have reported an audio problem, so analytics, the leaderboard, clue plays and the audio report list have data. Skipped once the class has games.
+- **New recordings or locations:** replace the zips or the CSV in `src/backend/demo_data/` and rebuild. Only what is missing is added; to drop old locations, start clean with `docker compose down -v`. Clue files are named `ROOM_difficulty_ja.m4a` (e.g. `SCI125_3_ja.m4a`), feedback files `CODE_ja.m4a`.
+- **Playing at home:** set `DEMO_ENTRANCE=lat,lng` in `.env` and restart the API (`docker compose up -d api`): every entrance moves there, so Stage 1 ends where you are. Print the room numbers on paper for Stage 2. Keep your coordinates out of git: `.env` is never committed.
+- **Shuffle:** a Basic game draws five of the ten Science locations, so one shuffle works. Advancing and Challenging have exactly five, so shuffle answers "not enough playable locations" unless `LOCATIONS_PER_GAME` in `.env` is lower (e.g. 2).
 
-## Before you can play
+## Pages
 
-Nothing to set up by hand. With `LOAD_DEMO_DATA=true` in `.env` (copy it from `.env.example`), the API loads the demo data when it starts (`src/backend/app/demo_data.py`, files in `src/backend/demo_data/`):
-
-- **Accounts**, all with the password `Demo1234`: `teacher@demo.co` (staff with content rights, owner of the class), `student@demo.co` (in no class, for joining live), and ten classmates `s1@demo.co` to `s10@demo.co`.
-- **Content:** five Japanese Basic locations (COM 316, COM 312, LIB 312, SCI 126, SCI 129), their clue recordings and the 13 feedback phrases.
-- **Class:** "JAPN 101 Demo", with the ten classmates enrolled. Once the API is up, the `demo-games` container plays one game for each of them through the API, so the leaderboard, analytics and clue plays have data. It takes a few minutes the first time (`docker compose logs -f demo-games`) and is skipped once the class has games.
-
-**Playing at home.** Set `DEMO_ENTRANCE=lat,lng` in `.env` and restart the API (`docker compose up -d api`): every location's entrance moves there, so Stage 1 ends where you are. Print the room numbers on paper for Stage 2. Remove the line and restart to go back to the campus entrances. Keep your own coordinates out of git: `.env` is never committed.
-
-**Voices.** The clue and feedback recordings are made with VOICEVOX:春日部つむぎ.
-
-- **Emails** (verification, password reset) go to Mailpit at http://localhost:8025, not to real inboxes. Their links open this page on the laptop (`APP_BASE_URL`, http://localhost:5173 by default). Login doesn't need a verified email.
+| Who | Pages |
+|---|---|
+| Anyone | Log in, register, forgot and reset password, resend and verify email, set password (new teachers) |
+| Student | Teaching (only once they assist a class: that class's codes, analytics, students and clue plays, with locations by id), Home (level, points, streak, challenges, badges, TA invitations), join a class, new game (Basic, Advancing, Challenging; class or Practice), game, reward, leaderboard, history and statistics, profile |
+| Staff | My classes (TA invitations), a class: access codes, archive, leaderboard switch, TA invite and remove, analytics, students (remove, restore), clue plays, participation CSV |
+| Staff with content rights | Content: coverage, audio problem reports (resolve), locations (add, edit, deactivate, clue text, recordings), imports (CSV with dry run, clue and feedback zips). Other staff can read coverage and reports |
+| Admin | Accounts (search any role, correct email, content rights, reset link, export, classes and transfer, delete), Staff (create a teacher, deactivate, reactivate) |
 
 ## Files
 
@@ -70,27 +79,22 @@ Nothing to set up by hand. With `LOAD_DEMO_DATA=true` in `.env` (copy it from `.
 |---|---|---|
 | `index.html`, `styles.css` | Page skeleton; cupcake colours and M PLUS Rounded 1c | Mia |
 | `api.js` | Calls `/api/v1` with the access token, renews it with the refresh cookie, turns error bodies into `ApiError` | Mia |
-| `audio.js` | One queue for clue and feedback clips, so they never overlap | Mia |
+| `audio.js` | One queue for clue and feedback clips, so they never overlap; remembers the last clip for audio reports | Mia |
 | `i18n.js` | Bilingual prompts and error messages (Japanese first, English underneath) | Mia |
 | `ui.js` | Small DOM helpers, toast, confirm dialog | Mia |
-| `app.js` | Routes (same paths as the spec, behind `#`), login, register, forgot and reset password and the other email-link pages, home, join a class, new game, leaderboard, history and personal statistics, profile (classes, leaving a class, Practice language, password), account menu | Mia |
-| `game.js` | Game screen: Stage 1 navigation, clue-play counts, arrival, pause, reset, quit, reward screen | Mia |
-| `teacher.js` | Teacher screens: classes, access codes, archive, settings, analytics, students (remove and restore), clue plays, participation CSV | Mia |
-| `photo.js` | Stage 2 camera, upload and OCR result. Currently a stub; the contract is at the top of the file | Eddy |
-| `vite.config.mjs` | Dev server and the `/api/` proxy | Mia |
-
-## Spec rules the page keeps
-
-- The clue is audio only, never shown as text; Stage 1 guidance is voice only (feedback plays when the API returns `speak: true`), with no direction or distance on screen.
-- Audio starts from a tap; Replay is always there; an expired clue link is fetched again.
-- Shuffle, Reset and Quit ask for confirmation; prompts and errors are bilingual.
-- The photo comes from a live in-app camera only, no gallery or file picker (`photo.js`).
-
-Report audio problem is on the game screen as the spec describes, but the backend has no report endpoint yet, so Send only says reports aren't sent in this demo. Left out of the page, although the backend has them: Idempotency-Key on uploads, TA invitations, the admin panel. The page offers Basic and Advancing, the two levels the demo content has. Shuffle only swaps in locations the game hasn't had, so with the five demo locations it answers "not enough playable locations" unless `LOCATIONS_PER_GAME` in `.env` is lower (e.g. 2).
+| `app.js` | Routes (the spec's paths, behind `#`), public pages, student pages, profile, account menu | Mia |
+| `game.js` | Game screen: Stage 1, clue plays, arrival, pause, reset, shuffle, quit, audio report, reward screen | Mia |
+| `photo.js` | Stage 2 camera, upload and OCR result | Eddy |
+| `teacher.js` | Teacher screens: classes, access codes, archive, settings, TAs, analytics, students, clue plays, CSV | Mia |
+| `content.js` | Content manager screens: coverage, audio reports, locations and clues, imports | Mia |
+| `admin.js` | Admin screens: accounts and staff | Mia |
+| `Dockerfile`, `nginx.conf` | The `web` image: the page and the `/api/` proxy | Mia |
+| `vite.config.mjs` | Optional dev server (port 5174) with the same proxy | Mia |
 
 ## Troubleshooting
 
-- **`Can't locate revision identified by ...` in `docker compose logs api`**: the image is older than the database. Rebuild with `docker compose up -d --build`. Switching back to a branch based on an older `main` gives the same error, because the database is already migrated past it.
-- **`http proxy error ... ECONNREFUSED` in the Vite terminal**: the backend isn't running; check `docker compose ps`.
-- **No location or camera prompt on the phone**: use the HTTPS tunnel address, and check the phone's settings (iPhone: Location Services for Safari Websites, Safari camera access). The permissions screen shows once per browser; use a private tab to see it again.
-- **`.vite/`** is Vite's cache and is ignored.
+- **`Can't locate revision identified by ...` in `docker compose logs api`**: the database was migrated by another branch. Start clean with `docker compose down -v` and `docker compose up -d --build`.
+- **`port is already allocated` for 5173**: something else (an old Vite) uses the port; stop it and run `docker compose up -d` again.
+- **The page shows "Bad Gateway"**: the API isn't up yet or failed; check `docker compose ps` and `docker compose logs api`.
+- **No location or camera prompt on the phone**: use the HTTPS tunnel address, and check the phone's settings (iPhone: Location Services for Safari Websites, Safari camera access).
+- **"Not enough playable locations"** when starting or shuffling: see "Shuffle" above, or check the coverage page.
