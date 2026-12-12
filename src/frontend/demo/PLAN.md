@@ -54,7 +54,7 @@ Not recorded but on the page: pause and resume, Advancing and Challenging games,
 |---|---|---|---|---|---|
 | T4 | Analytics | Success rate, attempts, time, clue plays per location | `GET /teacher/classes/{id}/analytics` | R9 | #367, #447 |
 | T5 | Students | Points, clue plays, streak, difficulty hints; Remove and Restore | `GET /teacher/classes/{id}/students` | R9 | #370, #422, #543 |
-| T6 | Clue plays and CSV | Who replayed which clue; the participation CSV | `.../clue-plays`, `.../participation.csv` | R9 | #448, #501 |
+| T6 | Clue plays and participation | Who replayed which clue; the participation table with chosen columns, downloaded for Excel | `.../clue-plays`, `.../participation.csv` | R9 | #448, #501 |
 | T7 | TA accepts | `ta@demo.co` (a student) accepts on Home; Teaching appears in the menu and the class opens with locations shown by id, since room numbers are the answers | `GET /me/invitations`, `POST .../accept` | A26 | #484, #466 |
 
 ### Act 4: content manager (laptop, about 1.5 minutes, as `teacher@demo.co`)

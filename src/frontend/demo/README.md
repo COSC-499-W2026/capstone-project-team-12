@@ -69,7 +69,7 @@ With `LOAD_DEMO_DATA=true` in `.env`, the API loads it when it starts (`src/back
 |---|---|
 | Anyone | Log in, register, forgot and reset password, resend and verify email, set password (new teachers) |
 | Student | Teaching (only once they assist a class: that class's codes, analytics, students and clue plays, with locations by id), Home (level, points, streak, challenges, badges, TA invitations), join a class, new game (Basic, Advancing, Challenging; class or Practice), game, reward, leaderboard, history and statistics, profile |
-| Staff | My classes (TA invitations), a class: access codes, archive, leaderboard switch, TA invite and remove, analytics, students (remove, restore), clue plays, participation CSV |
+| Staff | My classes (TA invitations), a class: access codes, archive, leaderboard switch, TA invite and remove, analytics, students (remove, restore), clue plays, participation (choose columns, download for Excel) |
 | Staff with content rights | Content: coverage, audio problem reports (resolve), locations (add, edit, deactivate, clue text, recordings), imports (CSV with dry run, clue and feedback zips). Other staff can read coverage and reports |
 | Admin | Accounts (search any role, correct email, content rights, reset link, export, classes and transfer, delete), Staff (create a teacher, deactivate, reactivate) |
 
