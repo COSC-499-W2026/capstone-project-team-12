@@ -7,8 +7,9 @@ or shuffles a game asks `playable_location_ids` for the language and difficulty 
 when it doesn't use the IDs, so that there is content to draw. A test that needs a deactivated
 location asks `deactivated_location_id` for one instead of making up an id.
 A draw test that needs locations in chosen buildings fakes them with `only_eligible`.
-`make_audio_report` adds a student's audio problem report (A29), and `reporting_game` starts a
-game whose report clock (REPORT_CLOCK) is frozen at `report_time`.
+`make_audio_report` and `make_feedback_report` add a student's audio problem report (A29),
+`reporting_game` starts a game whose report clock (REPORT_CLOCK) is frozen at `report_time`, and
+`content_manager` is a staff account with content rights.
 
 The fixtures make real rows. The first time a test asks for playable locations they make 30
 active ones, 67 m apart, shared by every language and difficulty; each language and difficulty
@@ -36,8 +37,9 @@ from app.config import get_settings
 from app.content import interface as content
 from app.content.clue_audio import UPLOAD_PROVIDER
 from app.engagement.interface import app_calendar_date
+from app.models.accounts import User
 from app.models.content import AudioAsset, AudioReport, Clue, FeedbackAudio, Location
-from app.models.enums import AudioReportReason, Difficulty, FeedbackCode, Language
+from app.models.enums import AudioReportReason, Difficulty, FeedbackCode, Language, UserRole
 from app.models.game import GameSession, SessionLocation
 from app.services.audio import get_audio_service
 
@@ -412,3 +414,22 @@ def make_audio_report(
         return report
 
     return make
+
+
+@pytest.fixture
+def make_feedback_report(
+    make_audio_report: Callable[..., AudioReport],
+) -> Callable[..., AudioReport]:
+    """make(code=VERIFY_NO_MATCH, **fields): make_audio_report's report, of a feedback phrase
+    instead of a clue recording."""
+
+    def make(code: FeedbackCode = FeedbackCode.VERIFY_NO_MATCH, **fields: Any) -> AudioReport:
+        return make_audio_report(audio_asset_id=None, feedback_code=code, **fields)
+
+    return make
+
+
+@pytest.fixture
+def content_manager(make_user: Callable[..., User]) -> User:
+    """A staff account with content rights."""
+    return make_user(role=UserRole.STAFF, can_manage_content=True)

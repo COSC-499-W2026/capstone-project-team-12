@@ -1,4 +1,4 @@
-"""5.7 Report coverage (A20): which location, language and difficulty combinations are playable.
+"""5.5 Report coverage (A20): which location, language and difficulty combinations are playable.
 
 A combination is playable when new games can draw it: the clue is drawable (`DRAWABLE`: the
 spec's eligible location, active with a room number and a primary recording) and every feedback

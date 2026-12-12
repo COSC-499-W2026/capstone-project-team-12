@@ -36,10 +36,17 @@ for those URLs directly; they are not part of this interface. If AudioService fi
 
 `Language` and `Difficulty` are defined in app.models.enums and re-exported here.
 
-`save_audio_report`: save a student's audio problem report (A29), which game puts together; see
-app.content.audio_reports.
+Audio problem reports (A29): `save_audio_report` saves the report game puts together
+(app.content.audio_reports); `list_audio_reports` and `resolve_audio_reports` list and resolve
+them by clip (app.content.audio_report_review).
 """
 
+from app.content.audio_report_review import (
+    AudioReportGroup,
+    ClipToResolve,
+    list_audio_reports,
+    resolve_audio_reports,
+)
 from app.content.audio_reports import CLUE, AudioClip, AudioReportNote, save_audio_report
 from app.content.eligibility import (
     GpsPoint,
@@ -58,7 +65,9 @@ from app.models.enums import Difficulty, Language
 __all__ = [
     "CLUE",
     "AudioClip",
+    "AudioReportGroup",
     "AudioReportNote",
+    "ClipToResolve",
     "Difficulty",
     "GpsPoint",
     "Language",
@@ -69,7 +78,9 @@ __all__ = [
     "eligible_location_buildings_by_difficulty",
     "eligible_location_ids",
     "is_location_active",
+    "list_audio_reports",
     "location_buildings",
     "location_snapshot",
+    "resolve_audio_reports",
     "save_audio_report",
 ]
