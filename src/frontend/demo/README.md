@@ -69,9 +69,9 @@ With `LOAD_DEMO_DATA=true` in `.env`, the API loads it when it starts (`src/back
 |---|---|
 | Anyone | Log in, register, forgot and reset password, resend and verify email, set password (new teachers) |
 | Student | Teaching (only once they assist a class: that class's codes, analytics, students and clue plays, with locations by id), Home (level, points, streak, challenges, badges, TA invitations), join a class, new game (Basic, Advancing, Challenging; class or Practice), game, reward, leaderboard, history and statistics, profile |
-| Staff | My classes (TA invitations), a class: access codes, archive, leaderboard switch, TA invite and remove, analytics, students (remove, restore), clue plays, participation (choose columns, download for Excel) |
+| Staff | My classes (TA invitations), a class: access codes, archive, leaderboard switch, TA invite and remove, analytics, students (remove, restore), clue plays and participation (each: choose columns, download for Excel) |
 | Staff with content rights | Content: coverage, audio problem reports (resolve), locations (add, edit, deactivate, clue text, recordings), imports (CSV with dry run, clue and feedback zips). Other staff can read coverage and reports |
-| Admin | Accounts (search any role, correct email, content rights, reset link, export, classes and transfer, delete), Staff (create a teacher, deactivate, reactivate) |
+| Admin | Accounts (search, filter by role, status, class or teacher, download the list; details of an account as tables with a JSON copy for a privacy request; correct email, content rights, reset link, classes and transfer, delete), Staff (create a teacher, deactivate, reactivate) |
 
 ## Files
 
@@ -85,7 +85,8 @@ With `LOAD_DEMO_DATA=true` in `.env`, the API loads it when it starts (`src/back
 | `app.js` | Routes (the spec's paths, behind `#`), public pages, student pages, profile, account menu | Mia |
 | `game.js` | Game screen: Stage 1, clue plays, arrival, pause, reset, shuffle, quit, audio report, reward screen | Mia |
 | `photo.js` | Stage 2 camera, upload and OCR result | Eddy |
-| `teacher.js` | Teacher screens: classes, access codes, archive, settings, TAs, analytics, students, clue plays, CSV | Mia |
+| `teacher.js` | Teacher screens: classes, access codes, archive, settings, TAs, analytics, students, clue plays, participation | Mia |
+| `report.js` | Report tables: readable column names, a choice of columns, a download for Excel | Mia |
 | `content.js` | Content manager screens: coverage, audio reports, locations and clues, imports | Mia |
 | `admin.js` | Admin screens: accounts and staff | Mia |
 | `Dockerfile`, `nginx.conf` | The `web` image: the page and the `/api/` proxy | Mia |

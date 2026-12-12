@@ -54,7 +54,7 @@ Not recorded but on the page: pause and resume, Advancing and Challenging games,
 |---|---|---|---|---|---|
 | T4 | Analytics | Success rate, attempts, time, clue plays per location | `GET /teacher/classes/{id}/analytics` | R9 | #367, #447 |
 | T5 | Students | Points, clue plays, streak, difficulty hints; Remove and Restore | `GET /teacher/classes/{id}/students` | R9 | #370, #422, #543 |
-| T6 | Clue plays and participation | Who replayed which clue; the participation table with chosen columns, downloaded for Excel | `.../clue-plays`, `.../participation.csv` | R9 | #448, #501 |
+| T6 | Clue plays and participation | Who replayed which clue, and the participation table; each with chosen columns, downloaded for Excel | `.../clue-plays`, `.../participation.csv` | R9 | #448, #501 |
 | T7 | TA accepts | `ta@demo.co` (a student) accepts on Home; Teaching appears in the menu and the class opens with locations shown by id, since room numbers are the answers | `GET /me/invitations`, `POST .../accept` | A26 | #484, #466 |
 
 ### Act 4: content manager (laptop, about 1.5 minutes, as `teacher@demo.co`)
@@ -72,8 +72,8 @@ Not recorded but on the page: pause and resume, Advancing and Challenging games,
 |---|---|---|---|---|---|
 | D1 | New teacher | Create one; the set-password email in Mailpit | `POST /admin/staff` | A27 | #439, #504 |
 | D2 | Account support | Find a student; correct the email, send a reset link | `GET /admin/users`, `PATCH`, `.../reset-link` | A27 | #505 |
-| D3 | Class transfer | Give "JAPN 101 Demo" to the new teacher | `POST /admin/classes/{id}/transfer` | A27 | #506 |
-| D4 | Privacy | Export a student's data; deactivate a teacher | `.../export`, `.../deactivate` | A21, A27 | #458, #459, #445 |
+| D3 | Class transfer | Create a second teacher first (D2), then give "JAPN 101 Demo" to them | `POST /admin/classes/{id}/transfer` | A27 | #506 |
+| D4 | Privacy and reports | Filter accounts by class or teacher and download the list; open a student's Details (classes, games, points, badges as tables, full JSON copy for a privacy request); deactivate a teacher | `.../export`, `.../deactivate` | A21, A27 | #458, #459, #445 |
 
 Not recorded but on the page: delete (anonymise) an account, content rights on and off.
 
