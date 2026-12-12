@@ -1,4 +1,5 @@
-// Calls the real backend under /api/v1; Vite forwards /api to it, so the page and the API share one origin.
+// Calls the real backend under /api/v1; nginx (or Vite) forwards /api to it, so the page and the API
+// share one origin.
 const BASE = "/api/v1";
 const TOKEN_KEY = "hunt-demo-token";
 
@@ -94,8 +95,10 @@ export const api = {
   get: (path) => request("GET", path),
   post: (path, json) => request("POST", path, { json }),
   patch: (path, json) => request("PATCH", path, { json }),
-  del: (path) => request("DELETE", path),
-  // photo uploads: `formData` holds the file under the field the route expects
+  put: (path, json) => request("PUT", path, { json }),
+  // a few DELETE routes take a body (remove a TA by email, delete an account)
+  del: (path, json) => request("DELETE", path, { json }),
+  // file uploads (photo, recordings, imports): `formData` holds the file under the route's field
   upload: (path, formData) => request("POST", path, { body: formData }),
   download: (path) => request("GET", path, { raw: true }),
 
