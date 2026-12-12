@@ -154,19 +154,26 @@ async function countCluePlay() {
   }
 }
 
-// Report audio problem (spec, Audio): the dialog as specified, always in English. The backend
-// has no report endpoint yet, so the demo says so instead of sending anything.
-const REPORT_REASONS = ["Can't hear it clearly", "Wrong content", "Doesn't play", "Other"];
+// Report audio problem (spec, Audio): the dialog as specified, always in English. It reports the
+// clip that played last: the current clue, or a feedback phrase by its code (A29).
+const REPORT_REASONS = {
+  cannot_hear: "Can't hear it clearly",
+  wrong_content: "Wrong content",
+  does_not_play: "Doesn't play",
+  other: "Other",
+};
 
 function openReport() {
-  const clip = audio.lastPlayed() === "feedback" ? "the last feedback phrase" : "the current clue";
+  const last = audio.lastPlayed();
+  const feedback = last.kind === "feedback" && last.code;
+  const clip = feedback ? "the last feedback phrase" : "the current clue";
   const note = h("textarea", { rows: 3, maxlength: 500, placeholder: "Optional note" });
   const dialog = h("dialog", { class: "report" },
     h("form", { method: "dialog", class: "stack" },
       h("h2", {}, "Report audio problem"),
       h("p", { class: "muted" }, `About ${clip}.`),
       h("fieldset", { class: "stack" },
-        REPORT_REASONS.map((reason, i) => h("label", { class: "row" }, h("input", { type: "radio", name: "reason", value: reason, required: true, checked: i === 0 }), reason)),
+        Object.entries(REPORT_REASONS).map(([value, label], i) => h("label", { class: "row" }, h("input", { type: "radio", name: "reason", value, required: true, checked: i === 0 }), label)),
       ),
       note,
       h("div", { class: "row" },
@@ -176,8 +183,18 @@ function openReport() {
     ),
   );
   dialog.addEventListener("close", () => {
-    if (dialog.returnValue === "send") toast("Thanks. Reports aren't sent in this demo yet.");
+    const reason = dialog.querySelector("input[name=reason]:checked")?.value;
     dialog.remove();
+    if (dialog.returnValue !== "send") return;
+    const s = session;
+    const body = feedback
+      ? { clip: last.code, reason }
+      : { clip: "clue", reason, position: s.loc.position, shuffles_used: s.status.shuffles_used };
+    if (note.value.trim()) body.note = note.value.trim();
+    busy(null, async () => {
+      await api.post(`/games/${s.id}/audio-report`, body);
+      toast("Thanks, the report was sent to the content team.");
+    });
   });
   document.body.append(dialog);
   dialog.showModal();
@@ -211,7 +228,7 @@ async function sendPing() {
     const result = await api.post(`/games/${s.id}/navigation/ping`, { lat: latitude, lng: longitude, accuracy_m: accuracy });
     if (session !== s) return;
     // Guidance is voice only: the trend is never drawn on screen
-    if (result.speak) audio.play(result.feedback.audio_url);
+    if (result.speak) audio.play(result.feedback.audio_url, null, "feedback", result.feedback.code);
     s.canConfirm = result.can_confirm;
     s.overrideAt = result.gps_override_available_at;
     els.here.disabled = !s.canConfirm;

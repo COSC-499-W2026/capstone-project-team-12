@@ -1,11 +1,12 @@
 import { api } from "./api.js";
-import { DIFFICULTIES, LANGUAGES, go, leaderboardTable } from "./app.js";
+import { DIFFICULTIES, LANGUAGES, go, invitationsCard, leaderboardTable, me } from "./app.js";
 import { busy, formatDate, h, mount, percent, showError, toast } from "./ui.js";
 
-// ---- /teach/classes: the teacher's classes and a form to create one
+// ---- /teach/classes: the classes the account owns or assists, and (staff only) a form to create one
 
 export async function renderClasses() {
-  const classes = await api.get("/teacher/classes");
+  const [classes, p] = await Promise.all([api.get("/teacher/classes"), me()]);
+  const staff = p.role === "staff";
   const name = h("input", { required: true, placeholder: "JAPN 101 - Fall 2026" });
   const semester = h("input", { required: true, placeholder: "2026W1", pattern: "\\d{4}(W|S)[12]" });
   const language = h("select", {}, Object.entries(LANGUAGES).map(([value, label]) => h("option", { value }, label)));
@@ -13,6 +14,7 @@ export async function renderClasses() {
   const created = h("div", {});
   mount(
     h("h1", {}, "My classes"),
+    invitationsCard(() => renderClasses()),
     h("div", { class: "grid2" },
       h("div", {},
         classes.length
@@ -27,7 +29,7 @@ export async function renderClasses() {
             )
           : h("p", { class: "card muted" }, "No classes yet"),
       ),
-      h("div", {},
+      staff && h("div", {},
         h("form", {
           class: "card stack",
           onsubmit: (event) => {
@@ -163,6 +165,7 @@ export async function renderClass(id) {
     h("div", { class: "grid2" },
       h("div", { class: "card stack" }, h("h2", {}, "Access codes"), newCode, codeArea),
       h("div", { class: "card stack" },
+        owner && !archived && taForm(id),
         h("h2", {}, "Settings"),
         h("label", { class: "row" }, toggle, "Class leaderboard"),
         h("h2", { style: "margin-top: 8px" }, "Participation export"),
@@ -187,6 +190,36 @@ export async function renderClass(id) {
   );
   drawStudents();
   api.get(`/classes/${id}/leaderboard?page_size=50`).then((b) => boardArea.replaceChildren(leaderboardTable(b.items)), (error) => boardArea.replaceChildren(errorLine(error)));
+}
+
+// The owner invites a TA by email (the account must exist) or removes one, or a pending invitation
+function taForm(classId) {
+  const email = h("input", { type: "email", required: true, placeholder: "ta@demo.co" });
+  const invite = h("button", { class: "btn", type: "submit" }, "Invite");
+  const remove = h("button", { class: "btn ghost", type: "button" }, "Remove");
+  const result = h("p", { class: "muted" });
+  remove.addEventListener("click", () => {
+    if (!email.reportValidity()) return;
+    busy(remove, async () => {
+      await api.del(`/teacher/classes/${classId}/staff`, { email: email.value.trim() });
+      result.textContent = `${email.value.trim()} no longer assists this class`;
+    });
+  });
+  return h("form", {
+    class: "stack",
+    onsubmit: (event) => {
+      event.preventDefault();
+      busy(invite, async () => {
+        const sent = await api.post(`/teacher/classes/${classId}/staff`, { email: email.value.trim() });
+        result.textContent = `Invitation ${sent.status} for ${sent.email}, open until ${formatDate(sent.expires_at)}`;
+      });
+    },
+  },
+    h("h2", {}, "Teaching assistants"),
+    h("label", {}, "Email of a staff or student account", email),
+    h("div", { class: "row" }, invite, remove),
+    result,
+  );
 }
 
 function errorLine(error) {
