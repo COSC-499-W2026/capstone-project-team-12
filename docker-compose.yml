@@ -55,7 +55,7 @@ services:
         condition: service_healthy
 
   mailpit:
-    image: axllent/mailpit:latest
+    image: axllent/mailpit:v1.35.0
     ports:
       - "8025:8025"   # web UI for emails sent in development
       - "1025:1025"   # SMTP
