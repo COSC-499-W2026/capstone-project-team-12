@@ -163,15 +163,32 @@ const REPORT_REASONS = {
   other: "Other",
 };
 
+// Plain names for the feedback phrases, so the student sees which clip the report covers
+const PHRASES = {
+  NAV_START: "Start walking",
+  NAV_GETTING_CLOSER: "Getting closer",
+  NAV_GETTING_FARTHER: "Getting farther",
+  NAV_KEEP_GOING: "Keep going",
+  NAV_VERY_CLOSE: "Very close",
+  NAV_ARRIVED: "You've arrived",
+  NAV_GPS_WEAK: "Weak GPS signal",
+  VERIFY_START: "Take a photo",
+  VERIFY_SUCCESS: "Correct",
+  VERIFY_UNCLEAR: "Photo unclear",
+  VERIFY_NO_MATCH: "Not this room",
+  VERIFY_EXHAUSTED: "No attempts left",
+  SESSION_COMPLETE: "Game complete",
+};
+
 function openReport() {
   const last = audio.lastPlayed();
   const feedback = last.kind === "feedback" && last.code;
-  const clip = feedback ? "the last feedback phrase" : "the current clue";
+  const clip = feedback ? `the voice prompt "${PHRASES[last.code] || last.code}"` : "the clue of this location";
   const note = h("textarea", { rows: 3, maxlength: 500, placeholder: "Optional note" });
   const dialog = h("dialog", { class: "report" },
     h("form", { method: "dialog", class: "stack" },
       h("h2", {}, "Report audio problem"),
-      h("p", { class: "muted" }, `About ${clip}.`),
+      h("p", {}, `About ${clip}, the clip that played last. You can report each clip once a day.`),
       h("fieldset", { class: "stack" },
         Object.entries(REPORT_REASONS).map(([value, label], i) => h("label", { class: "row" }, h("input", { type: "radio", name: "reason", value, required: true, checked: i === 0 }), label)),
       ),
