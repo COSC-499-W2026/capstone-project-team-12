@@ -113,7 +113,7 @@ COMMANDS = {
     "expire-sessions": expire_sessions,
     "purge-media": purge_media,
 }
-# demo branch only: no-ops unless LOAD_DEMO_DATA is true (app/demo_data.py)
+# M1 deliverable branch only: no-ops unless LOAD_DEMO_DATA is true (app/demo_data.py)
 DEMO_COMMANDS = {"load-demo-data": load_demo_data, "play-demo-games": play_demo_games}
 
 
