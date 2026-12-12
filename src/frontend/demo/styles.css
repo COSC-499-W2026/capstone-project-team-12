@@ -520,7 +520,12 @@ dialog.report .row {
   object-fit: cover;
 }
 
-/* the sign goes in the middle with a margin around it: OCR reads that better than a filled frame */
+/* while a photo is checked, the uploaded part stays bright and the rest of the view is dimmed */
+.cam-frame.checking video {
+  filter: brightness(0.4);
+}
+
+/* the sign goes in the guide; only the guide and a margin around it are uploaded (photo.js) */
 .cam-guide {
   position: absolute;
   top: 50%;
