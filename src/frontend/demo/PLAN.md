@@ -70,10 +70,10 @@ Not recorded but on the page: pause and resume, Advancing and Challenging games,
 
 | # | Step | What the audience sees | API | Req | PRs |
 |---|---|---|---|---|---|
-| D1 | New teacher | Create one; the set-password email in Mailpit | `POST /admin/staff` | A27 | #439, #504 |
-| D2 | Account support | Find a student; correct the email, send a reset link | `GET /admin/users`, `PATCH`, `.../reset-link` | A27 | #505 |
-| D3 | Class transfer | Create a second teacher first (D2), then give "JAPN 101 Demo" to them | `POST /admin/classes/{id}/transfer` | A27 | #506 |
-| D4 | Privacy and reports | Filter accounts by class or teacher and download the list; open a student's Details (classes, games, points, badges as tables, full JSON copy for a privacy request); deactivate a teacher | `.../export`, `.../deactivate` | A21, A27 | #458, #459, #445 |
+| D1 | New teacher | Staff page: create one; the set-password email in Mailpit; give or remove content rights | `POST /admin/staff` | A27 | #439, #504 |
+| D2 | Account support | Accounts page: find a student by clicking their row; change the email, send a password reset | `GET /admin/users`, `PATCH`, `.../reset-link` | A27 | #505 |
+| D3 | Class transfer | Staff page: choose teacher, Classes and transfer, give "JAPN 101 Demo" to the teacher made in D1 | `POST /admin/classes/{id}/transfer` | A27 | #506 |
+| D4 | Privacy and reports | Accounts page: pick the teacher to see their classes, pick a class to list its owner, TAs and students (sorted in that order), tick some or all and download them; open a student's Details (classes, games, points, badges as tables, full JSON copy for a privacy request); on Staff, deactivate a teacher | `.../export`, `.../deactivate` | A21, A27 | #458, #459, #445 |
 
 Not recorded but on the page: delete (anonymise) an account, content rights on and off.
 
