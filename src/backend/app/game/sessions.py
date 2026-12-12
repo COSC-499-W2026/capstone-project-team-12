@@ -1,5 +1,7 @@
-"""Open and ended games (spec Session Lifecycle): the one place that abandons a game and skips
-its unfinished locations, plus the open-game check and the GPS clearing."""
+"""Ending games (spec Session Lifecycle): the one place that abandons a game and skips the
+locations it left unfinished. Used by quit, class closing, expiry on start, expiry on read and
+the expire job. It also holds `get_open_session_id` (which uses the same idle rule),
+`refuse_if_game_open` and `clear_positions`, moved here from interface.py."""
 
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -25,8 +27,11 @@ def session_idle_limit() -> timedelta:
 
 
 def start_of_today() -> datetime:
-    """Midnight at the start of today in the app's time zone, where the day-based game rules turn
-    over (carry-over after a quit, the daily reset limit)."""
+    """Midnight at the start of today in the app's time zone (America/Vancouver by default).
+
+    The day-based game rules (carry-over after a quit, the daily reset limit) use the local
+    calendar day, so they turn over at local midnight, also across daylight saving changes.
+    """
     now = datetime.now(ZoneInfo(get_settings().app_timezone))
     return now.replace(hour=0, minute=0, second=0, microsecond=0)
 
@@ -63,14 +68,18 @@ def abandon_sessions(
     last_activity_at: datetime | None = None,
     ended_at: datetime | ColumnElement[datetime] | None = None,
 ) -> list[UUID]:
-    """Abandon the open games that match `where` with `reason`, skip their unfinished locations
-    and return the ids of the games that ended.
+    """Abandon the open games that match `where` with `reason` and skip their unfinished
+    locations (session_ended). Returns the ids of the games that ended.
 
-    Only open games change, in one UPDATE, so a game that ended meanwhile keeps its state.
-    `where` must not be empty. `last_activity_at` is for an end the student asked for (quit,
-    reset): it becomes the last activity and the end time. System reasons leave it out and keep
-    the old value. `ended_at` overrides the end time, e.g. the last action plus the idle limit.
-    Doesn't commit.
+    Only open (active or paused) games change, in one UPDATE, so a game that ended in the
+    meantime keeps its state and end reason. `where` must not be empty, so a missing filter
+    can't end every game. Points already earned stay.
+
+    `last_activity_at` is for an end the student asked for (quit, reset): it is a game action, so
+    it becomes the last activity, and it is also the end time. The system reasons (CLASS_CLOSED,
+    EXPIRED) leave it out and keep the old value, since the student did nothing. `ended_at` is the
+    end time when it isn't `last_activity_at` or now, e.g. an expiry's last action plus the idle
+    limit. Doesn't commit.
     """
     if not where:
         raise ValueError("abandon_sessions needs at least one condition")
@@ -104,10 +113,12 @@ def abandon_sessions(
 
 
 def expire_idle_sessions(db: Session, *, batch_size: int) -> int:
-    """Expire up to `batch_size` games idle for the limit and return how many ended.
+    """Expire up to `batch_size` open games that have been idle for the limit, and return how many
+    ended (the expire-sessions job runs it until a batch comes back short).
 
-    `batch_size` must be positive. Games are locked in id order with SKIP LOCKED, so one another
-    request is changing is left for the next run and two runs can't deadlock. Doesn't commit.
+    `batch_size` must be positive. The games are locked in id order with SKIP LOCKED, so a game
+    another request is changing (a pause, a start that expires it) is left for the next run
+    instead of waiting on it, and two runs can't deadlock. Doesn't commit.
     """
     if batch_size < 1:
         raise ValueError("batch_size must be positive")
@@ -133,10 +144,13 @@ def expire_idle_sessions(db: Session, *, batch_size: int) -> int:
 
 
 def end_open_sessions(class_id: UUID, db: Session, student_id: UUID | None = None) -> int:
-    """End the open games in a class (one student's if given) as class_closed and return how many.
+    """End the open (active or paused) games in a class and return how many ended.
 
-    last_activity_at stays, since the student did nothing. A game already idle for the limit ends
-    when it went idle, not at the close. Doesn't commit.
+    All students' games when the class is archived, or one student's when they leave or are
+    removed. The games become abandoned with end_reason class_closed, and their unfinished
+    locations are skipped (session_ended). Points already earned stay, and so does
+    last_activity_at, since closing a class isn't something the student did. A game that had
+    already been idle for the limit ends when it went idle, not at the close. Doesn't commit.
     """
     conditions = [GameSession.class_id == class_id]
     if student_id is not None:
@@ -168,8 +182,11 @@ def leave_class_and_end_games(student_id: UUID, class_id: UUID, db: Session) -> 
 
 
 def get_open_session_id(student_id: UUID, db: Session) -> UUID | None:
-    """The id of the student's open game, or None. A game idle for the limit doesn't count, so it
-    can't block a class switch. Read only."""
+    """The id of the student's open (active or paused) game, or None.
+
+    A game that has been idle long enough to expire doesn't count, so it can't block a class
+    switch. Read only.
+    """
     return db.scalar(
         select(GameSession.id).where(
             GameSession.student_id == student_id,
@@ -180,16 +197,17 @@ def get_open_session_id(student_id: UUID, db: Session) -> UUID | None:
 
 
 def refuse_if_game_open(student_id: UUID, db: Session) -> None:
-    """Raise 409 SESSION_ALREADY_OPEN if the student has an open game (see get_open_session_id).
-    Read only."""
+    """Raise 409 SESSION_ALREADY_OPEN (the open game's id in details) if the student has an open
+    game, as get_open_session_id counts it. Read only."""
     game_id = get_open_session_id(student_id, db)
     if game_id is not None:
         raise game_already_open(game_id)
 
 
 def clear_positions(student_id: UUID, db: Session) -> None:
-    """Forget every GPS position the student sent, in all their games, and the distances worked
-    out from it. Results, points and flags stay. Doesn't commit."""
+    """Forget every GPS position the student sent, in all their games: the last position at each
+    location and the distances worked out from it. Results, points and flags stay. Doesn't
+    commit."""
     games = select(GameSession.id).where(GameSession.student_id == student_id)
     db.execute(
         update(SessionLocation)
