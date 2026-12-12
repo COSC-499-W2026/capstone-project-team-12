@@ -4,8 +4,8 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from conftest import TwoClassStudent
 from fastapi.testclient import TestClient
+from game_fixtures import TwoClassStudent
 from httpx2 import Response
 from sqlalchemy.orm import Session
 

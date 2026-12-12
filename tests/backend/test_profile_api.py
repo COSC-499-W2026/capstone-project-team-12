@@ -6,8 +6,8 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from conftest import TwoClassStudent
 from fastapi.testclient import TestClient
+from game_fixtures import TwoClassStudent
 from sqlalchemy.orm import Session
 
 from app.errors import ErrorCode

@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
-from conftest import TwoClassStudent
+from game_fixtures import TwoClassStudent
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 

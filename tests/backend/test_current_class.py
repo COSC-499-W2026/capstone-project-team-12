@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-from conftest import TwoClassStudent
+from game_fixtures import TwoClassStudent
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
