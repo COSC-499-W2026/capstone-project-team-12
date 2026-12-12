@@ -1,4 +1,5 @@
-# Local development stack: api, db, scheduler, Mailpit.
+# Local development stack: api, db, scheduler, Mailpit (M1 deliverable branch: also web and
+# demo-games).
 # Start with:  cp .env.example .env && docker compose up --build
 services:
   db:
@@ -54,7 +55,7 @@ services:
       api:
         condition: service_healthy
 
-  # demo branch only: plays the demo class's games once the API is up (LOAD_DEMO_DATA=true)
+  # M1 deliverable branch only: plays the demo class's games once the API is up (LOAD_DEMO_DATA=true)
   demo-games:
     build: ./src/backend
     image: hunt-api:dev
@@ -63,6 +64,16 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-hunt}:${POSTGRES_PASSWORD:-hunt}@db:5432/${POSTGRES_DB:-hunt}
     command: ["python", "-m", "app.cli", "play-demo-games"]
     restart: "no"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # M1 deliverable branch only: the demo page at http://localhost:5173, /api forwarded to the api
+  web:
+    build: ./src/frontend/demo
+    image: hunt-web:dev
+    ports:
+      - "5173:80"
     depends_on:
       api:
         condition: service_healthy
