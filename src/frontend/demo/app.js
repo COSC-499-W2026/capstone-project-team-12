@@ -720,7 +720,6 @@ async function renderProfile() {
       h("div", { class: "facts" },
         h("span", { class: "muted" }, "Username"), h("b", {}, p.username),
         h("span", { class: "muted" }, "Email"), h("b", {}, p.email),
-        h("span", { class: "muted" }, "Role"), h("b", {}, p.role),
       ),
     ),
     p.role === "student" && classesCard(p, openGame),
