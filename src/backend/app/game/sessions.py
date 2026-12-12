@@ -1,6 +1,7 @@
 """Ending games (spec Session Lifecycle): the one place that abandons a game and skips the
 locations it left unfinished. Used by quit, class closing, expiry on start, expiry on read and
-the expire job. `get_open_session_id` uses its idle rule too."""
+the expire job. It also holds `get_open_session_id` (which uses the same idle rule),
+`refuse_if_game_open` and `clear_positions`, moved here from interface.py."""
 
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -178,3 +179,47 @@ def leave_class_and_end_games(student_id: UUID, class_id: UUID, db: Session) -> 
     """Take the student out of the class and end their open games in it. Doesn't commit."""
     engagement.leave_class(student_id, class_id, db)
     end_open_sessions(class_id, db, student_id=student_id)
+
+
+def get_open_session_id(student_id: UUID, db: Session) -> UUID | None:
+    """The id of the student's open (active or paused) game, or None.
+
+    A game that has been idle long enough to expire doesn't count, so it can't block a class
+    switch. Read only.
+    """
+    return db.scalar(
+        select(GameSession.id).where(
+            GameSession.student_id == student_id,
+            GameSession.state.in_(OPEN_SESSION_STATES),
+            ~idle_condition(datetime.now(UTC), session_idle_limit()),
+        )
+    )
+
+
+def refuse_if_game_open(student_id: UUID, db: Session) -> None:
+    """Raise 409 SESSION_ALREADY_OPEN (the open game's id in details) if the student has an open
+    game, as get_open_session_id counts it. Read only."""
+    game_id = get_open_session_id(student_id, db)
+    if game_id is not None:
+        raise game_already_open(game_id)
+
+
+def clear_positions(student_id: UUID, db: Session) -> None:
+    """Forget every GPS position the student sent, in all their games: the last position at each
+    location and the distances worked out from it. Results, points and flags stay. Doesn't
+    commit."""
+    games = select(GameSession.id).where(GameSession.student_id == student_id)
+    db.execute(
+        update(SessionLocation)
+        .where(SessionLocation.session_id.in_(games))
+        .values(
+            last_lat=None,
+            last_lng=None,
+            last_accuracy_m=None,
+            last_distance_m=None,
+            last_ping_at=None,
+            ref_point_index=None,
+            ref_distance_m=None,
+            ref_at=None,
+        )
+    )

@@ -185,7 +185,7 @@ def test_a_game_idle_for_the_expiry_time_does_not_count(
 ) -> None:
     limit = session_idle_limit()
     now = datetime.now(UTC)
-    freeze_clock(now, "app.game.interface")
+    freeze_clock(now, "app.game.sessions")
     just_inside, at_the_limit, long_idle = make_user(), make_user(), make_user()
     inside_game = make_game_session(
         just_inside, last_activity_at=now - limit + timedelta(minutes=1)
