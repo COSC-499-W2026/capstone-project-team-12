@@ -1,5 +1,9 @@
 # LingoHunt (Team 12)
 
+## Milestone 1 submission
+
+The Docker image and the video for Milestone 1 are built from the [`demo/m1-deliverable`](https://github.com/COSC-499-W2026/capstone-project-team-12/tree/demo/m1-deliverable) branch, which adds a demo web page and demo data to this backend. To run it, follow [that branch's demo README](https://github.com/COSC-499-W2026/capstone-project-team-12/blob/demo/m1-deliverable/src/frontend/demo/README.md).
+
 ## Project Structure
 
 ```
