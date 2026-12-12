@@ -1,0 +1,12 @@
+# Check out text files with LF line endings on every OS, Windows included, so the crontab, shell
+# commands and config files copied into the Linux containers work the same everywhere.
+* text=auto eol=lf
+
+# never converted
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.mp3 binary
+*.m4a binary
+*.wav binary
+*.zip binary
