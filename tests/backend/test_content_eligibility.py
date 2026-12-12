@@ -19,6 +19,7 @@ from app.content.interface import (
     eligible_location_buildings,
     eligible_location_buildings_by_difficulty,
     eligible_location_ids,
+    full_game_location_pools,
     is_location_active,
     location_buildings,
     location_snapshot,
@@ -297,3 +298,45 @@ def test_content_lookups_never_commit_flush_roll_back_or_load_a_location(
     assert not (db.new or db.dirty or db.deleted)
     # the answers and entrances stay out of the caller's session
     assert not any(isinstance(row, Location) for row in db.identity_map.values())
+
+
+def test_full_game_location_pools_basic_keeps_only_buildings_with_capacity() -> None:
+    com_1, com_2, art_1, sci_1, sci_2 = (uuid4() for _ in range(5))
+    buildings = {
+        com_1: "COM",
+        com_2: "COM",
+        art_1: "ART",
+        sci_1: "SCI",
+        sci_2: "SCI",
+    }
+
+    assert full_game_location_pools(buildings, Difficulty.BASIC, count=2) == {
+        "COM": {com_1, com_2},
+        "SCI": {sci_1, sci_2},
+    }
+
+
+@pytest.mark.parametrize("difficulty", [Difficulty.ADVANCING, Difficulty.CHALLENGING])
+def test_full_game_location_pools_combines_buildings(difficulty: Difficulty) -> None:
+    com_1, art_1 = uuid4(), uuid4()
+    buildings = {com_1: "COM", art_1: "ART"}
+
+    assert full_game_location_pools(buildings, difficulty, count=2) == {
+        None: {com_1, art_1},
+    }
+
+
+@pytest.mark.parametrize(
+    "difficulty",
+    [Difficulty.BASIC, Difficulty.ADVANCING, Difficulty.CHALLENGING],
+)
+def test_full_game_location_pools_below_count_returns_empty(difficulty: Difficulty) -> None:
+    buildings = {uuid4(): "COM", uuid4(): "ART"}
+
+    assert full_game_location_pools(buildings, difficulty, count=3) == {}
+
+
+def test_full_game_location_pools_basic_requires_enough_in_one_building() -> None:
+    buildings = {uuid4(): "COM", uuid4(): "ART"}
+
+    assert full_game_location_pools(buildings, Difficulty.BASIC, count=2) == {}

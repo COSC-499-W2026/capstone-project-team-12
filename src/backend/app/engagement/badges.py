@@ -8,7 +8,10 @@ from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.content.interface import buildings_with_capacity, eligible_location_buildings_by_difficulty
+from app.content.interface import (
+    eligible_location_buildings_by_difficulty,
+    full_game_location_pools,
+)
 from app.models.engagement import Achievement, PointsLedger, UserAchievement
 from app.models.enums import Difficulty, Language, LocationStatus, PointsSourceType, SkipReason
 from app.models.game import GameSession, SessionLocation
@@ -51,11 +54,8 @@ def _campus_progress(student_id: UUID, language: Language, db: Session) -> tuple
     count = get_settings().locations_per_game
     playable: set[UUID] = set()
     for difficulty, buildings in eligible_location_buildings_by_difficulty(language, db).items():
-        if difficulty == Difficulty.BASIC:
-            for locations in buildings_with_capacity(buildings, count).values():
-                playable.update(locations)
-        elif len(buildings) >= count:
-            playable.update(buildings)
+        for locations in full_game_location_pools(buildings, difficulty, count).values():
+            playable.update(locations)
     if not playable:
         return 0, 0
     completed = (

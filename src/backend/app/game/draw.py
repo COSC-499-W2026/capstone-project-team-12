@@ -46,18 +46,18 @@ def draw_locations(
     """
     count = get_settings().locations_per_game
     buildings = content.eligible_location_buildings(language, difficulty, db)
-    if len(buildings) < count:
+    pools = content.full_game_location_pools(buildings, difficulty, count)
+    if not pools:
         raise _not_enough_content()
     unplayed = _carried_over(student_id, class_id, language, difficulty, db) if carry_over else []
     carried = [location_id for location_id in unplayed if location_id in buildings]
     completed = _completed(student_id, language, difficulty, db)
-    eligible = set(buildings)
     if difficulty == Difficulty.BASIC:
-        eligible = _one_building(buildings, carried, completed, count)
-        if not eligible:
-            raise _not_enough_content()
+        eligible = _one_building(buildings, carried, completed, pools)
         # carried-over locations outside the game's building are dropped and redrawn
         carried = [location_id for location_id in carried if location_id in eligible]
+    else:
+        eligible = pools[None]
     return _pick(
         count=count,
         first=carried,
@@ -106,19 +106,15 @@ def _one_building(
     buildings: Mapping[UUID, str],
     carried: Sequence[UUID],
     completed: AbstractSet[UUID],
-    count: int,
+    pools: Mapping[str | None, set[UUID]],
 ) -> set[UUID]:
-    """The eligible locations of the building a new Basic game is drawn from; empty if no
-    building has `count`. The carry-over's building comes first while it still has enough."""
-    big_enough = content.buildings_with_capacity(buildings, count)
+    """Pick a qualifying Basic building, preferring the carry-over's building."""
     for building in _buildings_by_size(carried, buildings):
-        if building in big_enough:
-            return big_enough[building]
-    if not big_enough:
-        return set()
-    uncompleted = {code: len(ids - completed) for code, ids in big_enough.items()}
+        if building in pools:
+            return pools[building]
+    uncompleted = {code: len(ids - completed) for code, ids in pools.items()}
     most = max(uncompleted.values())
-    return big_enough[random.choice([code for code, n in uncompleted.items() if n == most])]
+    return pools[random.choice([code for code, n in uncompleted.items() if n == most])]
 
 
 def _buildings_by_size(location_ids: Iterable[UUID], buildings: Mapping[UUID, str]) -> list[str]:
