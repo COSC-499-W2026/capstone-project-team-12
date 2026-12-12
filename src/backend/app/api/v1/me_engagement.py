@@ -194,9 +194,11 @@ def get_my_achievements(
     """Read the signed-in user's achievements."""
     achievements = list_unlocked_achievements(user.id, language, db)
 
-    return AchievementsResponse(
+    response = AchievementsResponse(
         achievements=[AchievementResponse.model_validate(item) for item in achievements]
     )
+    db.commit()
+    return response
 
 
 class PersonalStatisticsResponse(BaseModel):

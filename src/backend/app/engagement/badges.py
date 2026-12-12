@@ -7,10 +7,12 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
 
-from app.content.interface import eligible_location_ids
+from app.config import get_settings
+from app.content.interface import buildings_with_capacity, eligible_location_buildings_by_difficulty
 from app.models.engagement import Achievement, PointsLedger, UserAchievement
 from app.models.enums import Difficulty, Language, LocationStatus, PointsSourceType, SkipReason
 from app.models.game import GameSession, SessionLocation
+from app.services.locks import lock_user
 
 
 def _challenging_completion_count(student_id: UUID, language: str, db: Session) -> int:
@@ -45,8 +47,15 @@ def _is_perfect_session(session_id: UUID, required: int, db: Session) -> bool:
 
 
 def _campus_progress(student_id: UUID, language: Language, db: Session) -> tuple[int, int]:
-    """Count distinct completed locations among the language's current drawable content."""
-    playable = eligible_location_ids(language, None, db)
+    """Count distinct completed locations a full game can draw in this language."""
+    count = get_settings().locations_per_game
+    playable: set[UUID] = set()
+    for difficulty, buildings in eligible_location_buildings_by_difficulty(language, db).items():
+        if difficulty == Difficulty.BASIC:
+            for locations in buildings_with_capacity(buildings, count).values():
+                playable.update(locations)
+        elif len(buildings) >= count:
+            playable.update(buildings)
     if not playable:
         return 0, 0
     completed = (
@@ -212,6 +221,27 @@ def unlock_streak_badges(
     return tuple(sorted(unlocked))
 
 
+def _reconcile_campus_master(
+    student_id: UUID, achievement_id: UUID, language: Language, db: Session
+) -> UserAchievement:
+    """Record an earned badge when a change to drawable content completes the pool."""
+    lock_user(student_id, db)
+    unlock = db.scalar(
+        select(UserAchievement).where(
+            UserAchievement.user_id == student_id,
+            UserAchievement.achievement_id == achievement_id,
+            UserAchievement.language == language,
+        )
+    )
+    if unlock is None:
+        unlock = UserAchievement(
+            user_id=student_id, achievement_id=achievement_id, language=language
+        )
+        db.add(unlock)
+        db.flush()
+    return unlock
+
+
 @dataclass(frozen=True)
 class AchievementProgress:
     """Progress toward a measurable achievement."""
@@ -241,7 +271,9 @@ def list_unlocked_achievements(
     """List active achievements and previously earned inactive achievements.
 
     Includes language-specific and global achievements. An achievement
-    is unlocked only when a matching UserAchievement record exists.
+    is unlocked only when a matching UserAchievement record exists. Campus Master
+    is reconciled here because its drawable pool can shrink between games.
+    The caller owns the transaction.
     """
     definitions = db.scalars(select(Achievement).order_by(Achievement.achievement_key)).all()
 
@@ -284,6 +316,8 @@ def list_unlocked_achievements(
             current, required = _campus_progress(student_id, language, db)
             if required > 0:
                 progress = AchievementProgress(current=current, required=required)
+                if current == required and unlock is None:
+                    unlock = _reconcile_campus_master(student_id, achievement.id, language, db)
         threshold = condition.get("threshold")
         if type(threshold) is int and threshold > 0:
             if condition.get("type") == "locations_completed":

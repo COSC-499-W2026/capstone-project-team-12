@@ -3,7 +3,8 @@
 Other components reach these through app.content.interface, which documents the contract.
 """
 
-from collections.abc import Collection
+from collections import defaultdict
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -81,6 +82,28 @@ def eligible_location_buildings(
         return {}
     rows = db.execute(_drawable(language, difficulty, Location.id, _BUILDING))
     return {location_id: code for location_id, code in rows}
+
+
+def eligible_location_buildings_by_difficulty(
+    language: Language, db: Session
+) -> dict[Difficulty, dict[UUID, str]]:
+    """Group eligible locations by difficulty, checking feedback audio once."""
+    buildings: dict[Difficulty, dict[UUID, str]] = {}
+    if not get_audio_service().has_all_feedback_phrases(language, db):
+        return buildings
+
+    rows = db.execute(_drawable(language, None, Clue.difficulty, Location.id, _BUILDING))
+    for difficulty, location_id, code in rows:
+        buildings.setdefault(Difficulty(difficulty), {})[location_id] = code
+    return buildings
+
+
+def buildings_with_capacity(buildings: Mapping[UUID, str], count: int) -> dict[str, set[UUID]]:
+    """Group eligible locations by building, keeping buildings that can fill a Basic game."""
+    by_building: dict[str, set[UUID]] = defaultdict(set)
+    for location_id, building in buildings.items():
+        by_building[building].add(location_id)
+    return {code: ids for code, ids in by_building.items() if len(ids) >= count}
 
 
 def location_buildings(location_ids: Collection[UUID], db: Session) -> dict[UUID, str]:
