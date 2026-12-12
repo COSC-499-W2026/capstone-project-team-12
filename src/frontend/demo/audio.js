@@ -5,22 +5,23 @@ player.preload = "auto";
 const queue = [];
 let busy = false;
 let status = () => {};
-let lastKind = null;
+let last = { kind: null, code: null };
 
 // `refresh` returns a fresh signed URL when a link has expired (403), e.g. from current-location.
-// `kind` is "clue" or "feedback": an audio report covers the clip that played last.
-export function play(url, refresh, kind = "feedback") {
+// `kind` is "clue" or "feedback" (with its `code`): an audio report covers the clip that played last.
+export function play(url, refresh, kind = "feedback", code = null) {
   if (!url) return;
-  queue.push({ url, refresh, kind, retried: false });
+  queue.push({ url, refresh, kind, code, retried: false });
   if (!busy) next();
 }
 
 export function playAll(feedback) {
-  for (const item of feedback || []) play(item.audio_url);
+  for (const item of feedback || []) play(item.audio_url, null, "feedback", item.code);
 }
 
+// { kind, code } of the clip that played last; kind is null before the first one
 export function lastPlayed() {
-  return lastKind;
+  return last;
 }
 
 export function clear() {
@@ -41,7 +42,7 @@ function next() {
     return;
   }
   busy = true;
-  lastKind = item.kind;
+  last = { kind: item.kind, code: item.code };
   status("playing");
   player.src = item.url;
   player.onended = next;
