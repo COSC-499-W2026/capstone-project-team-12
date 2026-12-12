@@ -6,7 +6,7 @@
 // - container: render the camera and results inside it; game.js clears it afterwards.
 // - Live in-app camera only (getUserMedia, rear camera) with a framing guide for the number sign;
 //   no gallery upload and no file-picker fallback (spec, Stage 2).
-// - Resize to at most 1600 px as JPEG before upload, then send it with
+// - Crop to the framing guide with a margin, at most 1600 px, as JPEG before upload, then send it with
 //   api.upload(`/games/${gameId}/verification/photo`, formData) under the field "photo";
 //   the server refuses files over 5 MB.
 // - Show each result (match / unclear / no_match) with an animation, play response.feedback
@@ -17,9 +17,9 @@
 //   In the demo the student quits from next.
 // - Let other API errors throw (the ApiError from api.js); game.js shows them.
 //
-// The whole frame is uploaded, not only the part inside the guide: OCR reads a sign with a margin
-// around it more confidently than one that fills the picture (A10 plan, OCR findings). The guide
-// therefore covers the middle of the view only. The result is shown as a symbol, not as text
+// Only the guide and a margin around it are uploaded (GUIDE_MARGIN): OCR time grows with the
+// pixels it scans, and a sign with some room around it reads more confidently than one cut at its
+// edges (A10 plan, OCR findings). The result is shown as a symbol, not as text
 // (spec, Gameplay Screen Rules: on-screen text is limited to labels, the attempt counter and
 // errors), and the response never holds the room number or the OCR text anyway.
 // Errors that use no attempt (no network, a refused file, rate limit, server error) keep the
@@ -31,6 +31,8 @@ import { h } from "./ui.js";
 
 const MAX_EDGE = 1600; // px, long edge (spec, Stage 2)
 const JPEG_QUALITY = 0.88;
+// added on each side of the guide, as a share of the guide's width and height
+const GUIDE_MARGIN = 0.2;
 const RESULT_MS = 1600; // how long a result stays on screen before a retake or the next location
 const FIRST_FRAME_MS = 5000; // give up waiting for the camera's first frame after this
 
@@ -164,8 +166,9 @@ class Viewfinder {
     this.retry = h("button", { class: "btn big", type: "button", hidden: true, onclick: () => this.start() }, "もう一度 · Try again");
     this.setAttempts(attemptsLeft);
 
+    this.frame = h("div", { class: "cam-frame" }, this.video, this.still, this.guide, this.spinner, this.result);
     this.camera = h("div", { class: "camera" },
-      h("div", { class: "cam-frame" }, this.video, this.still, this.guide, this.spinner, this.result),
+      this.frame,
       h("div", { class: "cam-bar" }, this.attempts, this.shutter),
     );
     container.replaceChildren(this.camera, this.message, this.retry);
@@ -242,7 +245,9 @@ class Viewfinder {
   }
 
   clearOverlay() {
+    this.frame.classList.remove("checking");
     this.still.hidden = true;
+    this.still.removeAttribute("style");
     this.still.removeAttribute("src");
     if (this.stillUrl) URL.revokeObjectURL(this.stillUrl);
     this.stillUrl = null;
@@ -270,25 +275,64 @@ class Viewfinder {
     this.onShutter();
   }
 
-  // The current frame, long edge at most 1600 px, as JPEG. A canvas frame carries no EXIF,
-  // so the upload isn't flagged not_in_app_capture.
+  // The part of the current frame inside the guide and its margin, long edge at most 1600 px,
+  // as JPEG. A canvas frame carries no EXIF, so the upload isn't flagged not_in_app_capture.
   async capture() {
     const { videoWidth: w, videoHeight: ht } = this.video;
     if (!w || !ht || !this.usable()) throw new Error("No camera frame");
-    const scale = Math.min(1, MAX_EDGE / Math.max(w, ht));
+    const area = this.cropArea(w, ht);
+    const scale = Math.min(1, MAX_EDGE / Math.max(area.sw, area.sh));
     const canvas = document.createElement("canvas");
-    canvas.width = Math.round(w * scale);
-    canvas.height = Math.round(ht * scale);
-    canvas.getContext("2d").drawImage(this.video, 0, 0, canvas.width, canvas.height);
+    canvas.width = Math.round(area.sw * scale);
+    canvas.height = Math.round(area.sh * scale);
+    canvas.getContext("2d").drawImage(this.video, area.sx, area.sy, area.sw, area.sh, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise((ok) => canvas.toBlob(ok, "image/jpeg", JPEG_QUALITY));
     if (!blob) throw new Error("No JPEG");
-    // freeze the picture that is being checked, on top of the video (a hidden video can stop on iOS)
+    // freeze the picture that is being checked where it was taken, on top of the dimmed video
+    // (a hidden video can stop on iOS)
     this.stillUrl = URL.createObjectURL(blob);
     this.still.src = this.stillUrl;
+    Object.assign(this.still.style, area.shown);
+    this.frame.classList.add("checking");
     this.still.hidden = false;
     this.guide.hidden = true;
     this.spinner.hidden = false;
     return blob;
+  }
+
+  // The guide plus GUIDE_MARGIN on each side, kept inside the visible view, in video pixels
+  // (sx, sy, sw, sh for drawImage) and in percent of the view (shown, to place the frozen picture).
+  // The video fills the view with object-fit: cover, so part of it may be cut off at two edges.
+  cropArea(w, ht) {
+    const view = this.frame.getBoundingClientRect();
+    const guide = this.guide.getBoundingClientRect();
+    if (!view.width || !view.height || !guide.width || !guide.height) {
+      return { sx: 0, sy: 0, sw: w, sh: ht, shown: {} };
+    }
+    const left = Math.max(0, guide.left - view.left - guide.width * GUIDE_MARGIN);
+    const top = Math.max(0, guide.top - view.top - guide.height * GUIDE_MARGIN);
+    const right = Math.min(view.width, guide.right - view.left + guide.width * GUIDE_MARGIN);
+    const bottom = Math.min(view.height, guide.bottom - view.top + guide.height * GUIDE_MARGIN);
+    const s = Math.max(view.width / w, view.height / ht);
+    const offsetX = (view.width - w * s) / 2;
+    const offsetY = (view.height - ht * s) / 2;
+    const sx = Math.max(0, (left - offsetX) / s);
+    const sy = Math.max(0, (top - offsetY) / s);
+    const percent = (part, whole) => `${(100 * part) / whole}%`;
+    return {
+      sx,
+      sy,
+      sw: Math.min(w, (right - offsetX) / s) - sx,
+      sh: Math.min(ht, (bottom - offsetY) / s) - sy,
+      shown: {
+        right: "auto",
+        bottom: "auto",
+        left: percent(left, view.width),
+        top: percent(top, view.height),
+        width: percent(right - left, view.width),
+        height: percent(bottom - top, view.height),
+      },
+    };
   }
 
   async showResult(result, attemptsLeft) {
