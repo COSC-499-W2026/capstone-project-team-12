@@ -76,12 +76,16 @@ How to read the Level 1 and Level 2 diagrams:
 
 ## Running Locally
 
-Requirements: Docker Desktop (Mac or Windows) or Docker Engine (Linux).
+Requirements: Docker Desktop (Mac or Windows) or Docker Engine (Linux). On Windows, Docker Desktop needs the WSL 2 backend (its default).
+
+macOS, Linux or Windows PowerShell:
 
 ```bash
 cp .env.example .env
 docker compose up --build
 ```
+
+Windows Command Prompt: `copy .env.example .env`, then `docker compose up --build`.
 
 | Service | URL | Purpose |
 |---|---|---|
@@ -89,6 +93,8 @@ docker compose up --build
 | db | localhost:5432 | PostgreSQL 16 |
 | mailpit | http://localhost:8025 | Catches emails sent in development |
 | scheduler | (no port) | Runs scheduled jobs with supercronic |
+
+If `docker compose up` says a port is already allocated (for example, Postgres already runs on the computer), set another one in `.env` (`DB_PORT`, `API_PORT`, `MAILPIT_UI_PORT`, `MAILPIT_SMTP_PORT`) and run it again. The URLs above then use that port.
 
 Database migrations run automatically when the api container starts. To create the first admin account, run `docker compose exec api python -m app.cli create-admin --email admin@example.com --username admin` (it asks for the password twice).
 
