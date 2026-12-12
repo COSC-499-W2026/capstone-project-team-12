@@ -7,8 +7,12 @@ eligible when it is active, has a room number and has a primary clue recording i
 and difficulty, and every feedback phrase exists in that language (otherwise a feedback URL could
 fail during the game). A location's building is the code of its room number ("COM" for
 "COM 316"); room numbers are stored in that form, so a building has only one spelling.
-Content only decides which locations qualify; game does the picking (carry-over, preferring
-uncompleted locations, shuffle exclusions, NOT_ENOUGH_CONTENT).
+Content decides which locations qualify and which pools can fill a complete game.
+`full_game_location_pools` returns one pool per building with at least `locations_per_game`
+eligible locations for Basic. Advancing and Challenging get one pool across all buildings
+when there are enough eligible locations in total. If no pool can fill a game, it returns
+an empty dictionary. Game handles building selection, carry-over, preferring uncompleted
+locations, shuffle exclusions and raising NOT_ENOUGH_CONTENT.
 
 Eligibility is `DRAWABLE` from app.content.coverage, so the coverage report and the draw cannot
 disagree. Each function selects only the columns it needs, so no `Location` is loaded into
