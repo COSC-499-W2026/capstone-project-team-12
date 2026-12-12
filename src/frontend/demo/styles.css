@@ -189,9 +189,10 @@ select {
   background: var(--paper);
 }
 
+/* Quit and Reset confirmations, deactivate and delete: white text on red */
 .btn.danger {
   background: var(--bad);
-  color: var(--ink);
+  color: #fff;
 }
 
 .btn.big {
@@ -880,7 +881,68 @@ dialog.report .row {
   margin-bottom: 12px;
 }
 
-/* report tables (report.js): the column choice folds away, the buttons in a row stay on one line */
+/* report tables (report.js): actions in a bar on top that stays in view, sortable headings,
+   ticked rows highlighted, the column choice folded away under the table */
+.report-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+/* nothing chosen yet: a plain hint instead of buttons */
+.report-toolbar.empty {
+  border-style: dashed;
+  color: var(--ink);
+  opacity: 0.75;
+}
+
+.toolbar-who,
+.toolbar-actions {
+  gap: 6px;
+}
+
+/* a ghost button marked danger (admin Deactivate) looks like the filled one */
+.btn.ghost.danger {
+  border-color: var(--bad);
+  background: var(--bad);
+  color: #fff;
+}
+
+tr.choosable {
+  cursor: pointer;
+}
+
+tr.choosable:hover td {
+  background: oklch(84.71% 0.199 83.87 / 0.08);
+}
+
+th.sortable {
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+td.tick,
+th.tick {
+  width: 32px;
+}
+
+tr.picked td {
+  background: oklch(84.71% 0.199 83.87 / 0.18);
+}
+
+.report-foot {
+  align-items: flex-start;
+}
+
 .report-columns summary {
   cursor: pointer;
   font-size: 0.9rem;
@@ -908,4 +970,29 @@ dialog.report .row {
 .transfer-to {
   min-width: 220px;
   max-width: 100%;
+}
+
+/* admin accounts: the search on the right of the page title */
+.head-search {
+  margin-left: auto;
+}
+
+.head-search input {
+  width: min(320px, 60vw);
+}
+
+/* a class name in the classes table that filters the account list */
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-dark);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.small-print {
+  font-size: 0.85rem;
 }
