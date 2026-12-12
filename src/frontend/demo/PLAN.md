@@ -6,7 +6,7 @@ This replaces the presentation plan (`git show origin/demo/presentation:src/fron
 
 - **One command to run.** `docker compose up -d --build` starts the API, the database, the jobs, Mailpit and the page (nginx at http://localhost:5173). No Node.js needed. It must work from a clean clone on one Mac (arm64) and one Windows machine (amd64): every image we use is built for both.
 - **The video shows only what `main` does.** The page calls the real API; nothing is faked. The demo data loader (`src/backend/app/demo_data.py`) and the page live on this branch only.
-- **Every feature in the video is a row of the traceability matrix** (receipts B9, `docs/milestone-1-receipts.md` on `docs/milestone-receipts`), with its requirement, the PR on `main` and its test. The table in section 3 gives the requirement and the PRs for each step, so the matrix can copy them.
+- **Every feature in the video is a row of the traceability matrix** (receipts B9, `logs/milestone-1-receipts.md` on the `weekly-logs` branch), with its requirement, the PR on `main` and its test. The table in section 3 gives the requirement and the PRs for each step, so the matrix can copy them.
 - **Receipts are backend only.** The page is a demo and isn't merged into `main`, so it has no frontend receipts.
 - **Video at most 10 minutes**, shared with the client: slides presented aloud with the demo clips inside them (section 3).
 
