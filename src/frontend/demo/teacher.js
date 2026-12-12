@@ -1,6 +1,7 @@
 import { api } from "./api.js";
 import { DIFFICULTIES, LANGUAGES, go, invitationsCard, leaderboardTable, me } from "./app.js";
 import { busy, formatDate, h, mount, percent, showError, toast } from "./ui.js";
+import { capital, csvRecords, dayTime, reportView } from "./report.js";
 
 // ---- /teach/classes: the classes the account owns or assists, and (staff only) a form to create one
 
@@ -151,7 +152,7 @@ export async function renderClass(id) {
     const query = new URLSearchParams({ start_date: start.value, end_date: end.value, target_locations: target.value });
     const response = await api.download(`/teacher/classes/${id}/participation.csv?${query}`);
     const name = `${info.name} participation ${start.value} to ${end.value}.csv`;
-    reportArea.replaceChildren(participationView(parseCsv(await response.text()), name));
+    reportArea.replaceChildren(participationView(await response.text(), name));
   }));
 
   const analyticsArea = h("div", {}, h("p", { class: "muted" }, "Loading…"));
@@ -164,7 +165,7 @@ export async function renderClass(id) {
   showCluePlays.addEventListener("click", () => busy(showCluePlays, async () => {
     const query = new URLSearchParams({ start_date: start.value, end_date: end.value, page_size: 100 });
     const [page, rooms] = await Promise.all([api.get(`/teacher/classes/${id}/clue-plays?${query}`), names]);
-    cluePlaysArea.replaceChildren(cluePlaysView(page, rooms));
+    cluePlaysArea.replaceChildren(cluePlaysView(page, rooms, `${info.name} clue plays ${start.value} to ${end.value}.csv`));
   }));
 
   const drawStudents = () =>
@@ -192,7 +193,7 @@ export async function renderClass(id) {
     h("div", { class: "card" }, h("h2", {}, "Students"), studentsArea),
     h("div", { class: "card stack" },
       h("h2", {}, "Participation"),
-      h("p", { class: "muted" }, "Locations each student completed in class games between these dates, against a target. Choose the columns, then download a file that opens in Excel."),
+      h("p", { class: "muted" }, "Locations each student completed in class games between these dates, against a target. Choose the columns, then download them for Excel."),
       h("div", { class: "row" }, h("label", {}, "From", start), h("label", {}, "To", end), h("label", {}, "Target locations", target)),
       showReport,
       reportArea,
@@ -351,120 +352,43 @@ function studentAction(student, { classId, redraw }) {
   return button;
 }
 
-function cluePlaysView(page, names) {
-  if (!page.items.length) return h("p", { class: "muted" }, "No clue plays in these dates");
-  return h("div", { class: "table-wrap" },
-    h("table", {},
-      h("thead", {}, h("tr", {}, ["Student", "Game started", "Location", "Plays", "Result"].map((c) => h("th", {}, c)))),
-      h("tbody", {},
-        page.items.map((p) =>
-          h("tr", {}, [p.username, formatDate(p.game_started_at), names.get(p.location_id), p.clue_plays, p.result].map((v) => h("td", {}, v))),
-        ),
-      ),
-    ),
+function cluePlaysView(page, names, fileName) {
+  return h("div", { class: "stack" },
+    reportView({
+      rows: page.items,
+      fileName,
+      empty: "No clue plays in these dates",
+      columns: [
+        { key: "username", label: "Student" },
+        { key: "game_started_at", label: "Game started", value: (p) => dayTime(p.game_started_at) },
+        { key: "location_id", label: "Location", value: (p) => names.get(p.location_id) },
+        { key: "clue_plays", label: "Clue plays" },
+        { key: "result", label: "Result", value: (p) => capital(p.result) },
+      ],
+    }),
     page.has_next_page && h("p", { class: "muted" }, `Showing the first ${page.items.length} of ${page.total}`),
   );
 }
 
-// The participation export (participation.csv) shown as a table with plain column names; the
-// teacher picks the columns and downloads them as a CSV that Excel opens with the right characters
-const PARTICIPATION_COLUMNS = {
-  username: "Student",
-  enrollment_status: "Status",
-  distinct_completed_locations: "Locations completed",
-  target_locations: "Target",
-  participation_percent: "Participation (%)",
-  sessions: "Games played",
-  active_days: "Days played",
-  points: "Points",
-  badges: "Badges earned",
-  is_active_enrollment: "In the class now",
-  student_id: "Student ID",
-};
-const HIDDEN_BY_DEFAULT = new Set(["is_active_enrollment", "student_id"]);
-
-function participationValue(key, value) {
-  if (key === "is_active_enrollment") return value === "True" ? "Yes" : "No";
-  if (key === "enrollment_status") return value.charAt(0).toUpperCase() + value.slice(1);
-  return value;
-}
-
-function participationView(rows, fileName) {
-  if (rows.length < 2) return h("p", { class: "muted" }, "No students in this class yet");
-  const [header, ...data] = rows;
-  const keys = Object.keys(PARTICIPATION_COLUMNS).filter((key) => header.includes(key));
-  const records = data.filter((r) => r.length === header.length).map((r) => Object.fromEntries(header.map((key, i) => [key, participationValue(key, r[i])])));
-  const chosen = new Set(keys.filter((key) => !HIDDEN_BY_DEFAULT.has(key)));
-  const tableArea = h("div", {});
-  const draw = () => {
-    const shown = keys.filter((key) => chosen.has(key));
-    tableArea.replaceChildren(h("div", { class: "table-wrap" },
-      h("table", {},
-        h("thead", {}, h("tr", {}, shown.map((key) => h("th", {}, PARTICIPATION_COLUMNS[key])))),
-        h("tbody", {}, records.map((r) => h("tr", {}, shown.map((key) => h("td", {}, r[key]))))),
-      ),
-    ));
-  };
-  const boxes = keys.map((key) => {
-    const box = h("input", { type: "checkbox", checked: chosen.has(key) });
-    box.addEventListener("change", () => {
-      if (box.checked) chosen.add(key);
-      else chosen.delete(key);
-      draw();
-    });
-    return h("label", { class: "row", style: "gap: 4px" }, box, PARTICIPATION_COLUMNS[key]);
+// The participation export (participation.csv) as a report with plain column names
+function participationView(text, fileName) {
+  const enrolled = (value) => (value === "True" ? "Yes" : "No");
+  return reportView({
+    rows: csvRecords(text),
+    fileName,
+    empty: "No students in this class yet",
+    columns: [
+      { key: "username", label: "Student" },
+      { key: "enrollment_status", label: "Status", value: (r) => capital(r.enrollment_status) },
+      { key: "distinct_completed_locations", label: "Locations completed" },
+      { key: "target_locations", label: "Target" },
+      { key: "participation_percent", label: "Participation (%)" },
+      { key: "sessions", label: "Games played" },
+      { key: "active_days", label: "Days played" },
+      { key: "points", label: "Points" },
+      { key: "badges", label: "Badges earned" },
+      { key: "is_active_enrollment", label: "In the class now", hidden: true, value: (r) => enrolled(r.is_active_enrollment) },
+      { key: "student_id", label: "Student ID", hidden: true },
+    ],
   });
-  const download = h("button", { class: "btn" }, "Download (Excel)");
-  download.addEventListener("click", () => {
-    const shown = keys.filter((key) => chosen.has(key));
-    const lines = [shown.map((key) => PARTICIPATION_COLUMNS[key]), ...records.map((r) => shown.map((key) => r[key]))];
-    // the byte order mark makes Excel read the file as UTF-8, so Japanese names show correctly
-    saveFile(new Blob(["\u{feff}" + lines.map(csvLine).join("\r\n")], { type: "text/csv;charset=utf-8" }), fileName);
-  });
-  draw();
-  return h("div", { class: "stack" },
-    h("div", { class: "row", style: "flex-wrap: wrap; gap: 6px 14px" }, boxes),
-    tableArea,
-    download,
-  );
-}
-
-// Quoted fields may hold commas, quotes and line breaks (RFC 4180)
-function parseCsv(text) {
-  const rows = [];
-  let row = [];
-  let field = "";
-  let quoted = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const c = text[i];
-    if (quoted) {
-      if (c === '"' && text[i + 1] === '"') {
-        field += '"';
-        i += 1;
-      } else if (c === '"') quoted = false;
-      else field += c;
-    } else if (c === '"') quoted = true;
-    else if (c === ",") {
-      row.push(field);
-      field = "";
-    } else if (c === "\n") {
-      row.push(field.replace(/\r$/, ""));
-      rows.push(row);
-      row = [];
-      field = "";
-    } else field += c;
-  }
-  if (field || row.length) rows.push([...row, field]);
-  return rows;
-}
-
-function csvLine(values) {
-  return values.map((v) => (/[",\r\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v)).join(",");
-}
-
-function saveFile(blob, name) {
-  const link = h("a", { href: URL.createObjectURL(blob), download: name });
-  document.body.append(link);
-  link.click();
-  link.remove();
 }

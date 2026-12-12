@@ -879,3 +879,33 @@ dialog.report .row {
 .collapsible[open] summary {
   margin-bottom: 12px;
 }
+
+/* report tables (report.js): the column choice folds away, the buttons in a row stay on one line */
+.report-columns summary {
+  cursor: pointer;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.report-columns .row {
+  gap: 6px 14px;
+  margin-top: 8px;
+}
+
+.report-column {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
+.row.nowrap {
+  flex-wrap: nowrap;
+}
+
+/* the new owner of a class: wide enough for a name and an address */
+.transfer-to {
+  min-width: 220px;
+  max-width: 100%;
+}
