@@ -82,6 +82,7 @@ ROUTES = {
     ("POST", "/games/{game_id}/navigation/confirm-arrival"): PLAYER,
     ("POST", "/games/{game_id}/verification/photo"): PLAYER,
     ("POST", "/games/{game_id}/clue-plays"): PLAYER,
+    ("POST", "/games/{game_id}/audio-report"): PLAYER,
     ("POST", "/games/{game_id}/pause"): PLAYER,
     ("POST", "/games/{game_id}/resume"): PLAYER,
     ("POST", "/games/{game_id}/quit"): PLAYER,

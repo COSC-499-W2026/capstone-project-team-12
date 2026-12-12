@@ -38,6 +38,9 @@ GAME_REQUESTS: dict[tuple[str, str], dict[str, Any]] = {
         "files": {"photo": ("sign.jpg", jpeg(), "image/jpeg")}
     },
     ("POST", "/games/{game_id}/clue-plays"): {"json": {"position": 1, "shuffles_used": 0}},
+    ("POST", "/games/{game_id}/audio-report"): {
+        "json": {"clip": "clue", "position": 1, "shuffles_used": 0, "reason": "cannot_hear"}
+    },
     ("POST", "/games/{game_id}/pause"): {},
     ("POST", "/games/{game_id}/resume"): {},
     ("POST", "/games/{game_id}/quit"): {},

@@ -10,6 +10,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.game.arrival import confirm_arrival
+from app.game.audio_reports import record_audio_report
 from app.game.clue_plays import record_clue_play
 from app.game.control import expire_game_if_idle, pause_game, quit_game, reset_game, resume_game
 from app.game.current_location import CurrentLocation, Stage, get_current_location
@@ -75,6 +76,7 @@ __all__ = [
     "process_ping",
     "quit_game",
     "read_photo_sign",
+    "record_audio_report",
     "record_clue_play",
     "refuse_if_game_open",
     "release_photo",
