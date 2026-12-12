@@ -1,13 +1,15 @@
-"""Demo data for the presentation (demo branch only, never merged into main).
+"""Demo data for the M1 deliverable (branch demo/m1-deliverable only, never merged into main).
 
-load-demo-data runs in the api container before Uvicorn starts. It adds the demo accounts, the
+load-demo-data runs in the api container before Uvicorn starts. It adds the demo accounts (a
+teacher with content rights, an admin, and students, one of whom the teacher invites as TA), the
 locations with their clue and feedback recordings (src/backend/demo_data), and the class
 "JAPN 101 Demo" with ten enrolled students. Running it again only adds what is missing (e.g. new
 recordings in clues_ja.zip), and moves the entrances to DEMO_ENTRANCE, so the same data can be
 played on campus or at home.
 
 play-demo-games runs once the API is up. It plays one game for each of the ten students through
-the public API, so points, badges and the teacher's analytics come from the real rules. It reads
+the public API, so points, badges and the teacher's analytics come from the real rules. Three of
+them report an audio problem, so the content manager's report list has data. It reads
 the drawn rooms from the database, since the API never tells a student where a location is.
 
 Both do nothing unless LOAD_DEMO_DATA is true, and refuse to run outside development.
@@ -18,13 +20,14 @@ import io
 import json
 import logging
 import random
+import re
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -53,6 +56,8 @@ logger = logging.getLogger("app.cli")
 DATA_DIR = Path(__file__).resolve().parents[1] / "demo_data"
 PASSWORD = "Demo1234"
 TEACHER = ("teacher@demo.co", "teacher")
+TA = ("ta@demo.co", "assistant")
+ADMIN = ("admin@demo.co", "admin")
 STUDENT = ("student@demo.co", "student")
 CLASS_NAME = "JAPN 101 Demo"
 SEMESTER = "2026W1"
@@ -61,6 +66,16 @@ CLASSMATES = [(f"s{n}@demo.co", name) for n, name in enumerate(NAMES, start=1)]
 # One game per classmate, one letter per location: o matched first time, r one wrong photo then
 # matched, f six wrong photos (failed). A game shorter than five is quit after its last location.
 PLANS = ["ooooo", "roooo", "oooo", "ooroo", "oro", "ooooo", "oo", "ofoo", "o", "rooof"]
+# Each classmate's difficulty: Advancing and Challenging have five locations each, Basic ten
+DIFFICULTIES = [1, 1, 1, 1, 2, 1, 3, 1, 1, 1]
+# Audio problem reports, by classmate: (clip, reason, note), sent at their first location
+REPORTS: dict[int, tuple[str, str, str | None]] = {
+    1: ("clue", "cannot_hear", None),
+    3: ("clue", "wrong_content", "The room number sounds different from the sign"),
+    7: ("NAV_START", "does_not_play", None),
+}
+# A clue recording in a demo zip: room (e.g. SCI125), difficulty; only the file's own name counts
+CLUE_FILE = re.compile(r"([A-Z]{3}[0-9]{3,4})_([123])_ja\.(?i:mp3|m4a)")
 WRONG_ROOM = "ART 100"
 
 
@@ -76,7 +91,9 @@ def load_demo_data() -> int:
         return 1
     entrances = _entrances(settings.demo_entrance)
     with SessionLocal() as db:
-        teacher = _account(*TEACHER, UserRole.STAFF, db)
+        teacher = _account(*TEACHER, UserRole.STAFF, db, can_manage_content=True)
+        _account(*TA, UserRole.STUDENT, db)
+        _account(*ADMIN, UserRole.ADMIN, db)
         _account(*STUDENT, UserRole.STUDENT, db)
         classmates = [_account(email, name, UserRole.STUDENT, db) for email, name in CLASSMATES]
         _content(teacher, entrances, db)
@@ -95,11 +112,12 @@ def _entrances(setting: str | None) -> str | None:
     return f"{lat},{lng}"
 
 
-def _account(email: str, username: str, role: UserRole, db: Session) -> User:
+def _account(
+    email: str, username: str, role: UserRole, db: Session, *, can_manage_content: bool = False
+) -> User:
     user = db.scalar(select(User).where(User.email == email))
     if user is None:
-        staff = role == UserRole.STAFF
-        user = insert_user(email, username, PASSWORD, role=role, can_manage_content=staff, db=db)
+        user = insert_user(email, username, PASSWORD, role, can_manage_content, db)
         user.email_verified_at = func.now()
         db.flush()
         logger.info("load-demo-data: added %s", email)
@@ -136,7 +154,7 @@ def _content(teacher: User, entrances: str | None, db: Session) -> None:
     if missing is not None:
         _report("clue audio", import_clue_audio(missing, teacher.id, db))
     phrases = select(func.count()).select_from(FeedbackAudio).where(FeedbackAudio.language == "ja")
-    if db.scalar(phrases) < len(FeedbackCode):
+    if (db.scalar(phrases) or 0) < len(FeedbackCode):
         with (DATA_DIR / "feedback_ja.zip").open("rb") as feedback:
             _report("feedback audio", import_feedback_audio(feedback, db))
     db.flush()
@@ -152,13 +170,16 @@ def _missing_clues(db: Session) -> io.BytesIO | None:
             .join(AudioAsset, AudioAsset.clue_id == Clue.id)
             .where(Clue.language == "ja", AudioAsset.is_primary.is_(True))
         )
+        if room is not None
     }
     out = io.BytesIO()
     added = 0
     with zipfile.ZipFile(DATA_DIR / "clues_ja.zip") as source, zipfile.ZipFile(out, "w") as target:
         for name in source.namelist():
-            room, difficulty, _ = name.split("_", 2)
-            if (room, difficulty) not in recorded:
+            match = CLUE_FILE.fullmatch(PurePosixPath(name).name)
+            if match is None:
+                continue
+            if match.groups() not in recorded:
                 target.writestr(name, source.read(name))
                 added += 1
     out.seek(0)
@@ -178,7 +199,7 @@ def _demo_class(teacher: User, classmates: list[User], db: Session) -> None:
         school_class, code = create_class_with_code(
             teacher, CLASS_NAME, SEMESTER, Language.JA, expires_at, None, db
         )
-        access_code = code.code
+        access_code: str | None = code.code
         logger.info("load-demo-data: added %s, access code %s", CLASS_NAME, access_code)
     else:
         active = select(AccessCode.code).where(
@@ -221,16 +242,25 @@ def play_demo_games() -> int:
             logger.info("play-demo-games: %s already has games", CLASS_NAME)
             return 0
     rng = random.Random(2026)
-    for (email, name), plan in zip(CLASSMATES, PLANS, strict=True):
+    games = zip(CLASSMATES, PLANS, DIFFICULTIES, strict=True)
+    for index, ((email, name), plan, difficulty) in enumerate(games):
         api = _Api(settings.demo_api_url)
         api.login(email)
-        _play(api, class_id, plan, rng)
-        logger.info("play-demo-games: %s played %s", name, plan)
+        _play(api, class_id, plan, difficulty, REPORTS.get(index), rng)
+        logger.info("play-demo-games: %s played %s at difficulty %d", name, plan, difficulty)
     return 0
 
 
-def _play(api: "_Api", class_id: UUID, plan: str, rng: random.Random) -> None:
-    game_id = api.post("/games", {"difficulty": 1, "class_id": str(class_id)})["session_id"]
+def _play(
+    api: "_Api",
+    class_id: UUID,
+    plan: str,
+    difficulty: int,
+    report: tuple[str, str, str | None] | None,
+    rng: random.Random,
+) -> None:
+    body = {"difficulty": difficulty, "class_id": str(class_id)}
+    game_id = api.post("/games", body)["session_id"]
     for outcome in plan:
         position = api.get(f"/games/{game_id}/current-location")["position"]
         shuffles = api.get(f"/games/{game_id}")["shuffles_used"]
@@ -238,6 +268,13 @@ def _play(api: "_Api", class_id: UUID, plan: str, rng: random.Random) -> None:
         for _ in range(rng.randint(1, 4)):
             body = {"position": position, "shuffles_used": shuffles}
             api.post(f"/games/{game_id}/clue-plays", body)
+        if report is not None:
+            clip, reason, note = report
+            sent = {"clip": clip, "reason": reason, "note": note}
+            if clip == "clue":
+                sent |= {"position": position, "shuffles_used": shuffles}
+            api.post(f"/games/{game_id}/audio-report", sent)
+            report = None
         ping = {"lat": entrance["lat"], "lng": entrance["lng"], "accuracy_m": 8}
         api.post(f"/games/{game_id}/navigation/ping", ping)
         api.post(f"/games/{game_id}/navigation/confirm-arrival", {"position": position})
