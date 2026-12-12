@@ -89,11 +89,14 @@ def db(test_engine: Engine) -> Iterator[Session]:
 
 @pytest.fixture
 def transaction_calls(db: Session, monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
-    """Every explicit commit, flush and rollback on the test session during the test.
+    """Every explicit commit, flush and rollback made on the test session while the test runs.
 
-    Autoflush is off so the automatic flush before a query isn't counted. Flush is spied on directly
-    and the transaction is opened first, so an explicit flush or a rollback inside a lookup is never
-    missed.
+    Autoflush is turned off: the automatic flush before a query is normal and only writes what
+    the caller already added, so a real lookup that queries must not fail this check. Flush is
+    spied on directly because SQLAlchemy only fires its flush events when something is pending,
+    so listening for them would miss an explicit flush of a clean session. The transaction is
+    opened first because rolling back a session without one does nothing, which would hide a
+    rollback inside a lookup.
     """
     db.connection()
     calls: list[str] = []
@@ -149,7 +152,8 @@ def leave_as() -> Callable[
 
 @pytest.fixture
 def split_media_url() -> Callable[[str], tuple[str, int, str]]:
-    """Split a signed media URL into (key, expires, signature), decoding the key like the router."""
+    """Split a signed media URL into its (key, expires, signature) parts, decoding the key as the
+    router does."""
 
     def split(url: str) -> tuple[str, int, str]:
         parts = urlsplit(url)
@@ -168,12 +172,13 @@ def reset_rate_limits() -> None:
 
 @pytest.fixture
 def run_together(test_engine: Engine) -> Callable[..., list[Any]]:
-    """Run jobs at the same moment on real Postgres, each in its own thread, session and committed
-    transaction.
+    """Run jobs at the same moment on real Postgres, each in its own thread, session and
+    committed transaction (the savepoint `db` can't run two at once).
 
-    A job is a function of its session, or (function, delay) to start `delay` s after the jobs meet.
-    Each transaction stays open `hold` s after its job so the locks overlap. Returns each job's
-    result, or the AppError it raised; any other exception is raised again.
+    A job is a function of its session, or (function, delay) to start it `delay` s after the
+    jobs meet, so an earlier one takes its lock first. Each transaction stays open `hold` s
+    after its job, so the locks overlap, then commits. Returns each job's result, or the
+    AppError it raised, in order; any other exception is raised again. A stuck job fails.
     """
 
     def run(
@@ -218,11 +223,14 @@ def run_together(test_engine: Engine) -> Callable[..., list[Any]]:
 
 @pytest.fixture
 def freeze_clock(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
-    """Make datetime.now() return a fixed time in the given modules, e.g. freeze_clock(now,
-    "app.game.status").
+    """Make datetime.now() return a fixed time in the given modules, so a test can hit an exact
+    time limit, e.g. freeze_clock(now, "app.game.status"). Each module must import `datetime`
+    from datetime. Call it again to move the clock.
 
-    Each module must import `datetime` from datetime, and `frozen` must be timezone-aware. A module
-    you leave out keeps the real clock. Call it again to move the clock.
+    `frozen` has to be timezone-aware. A naive value is read as local time, so now(UTC) shifts
+    when the machine is not on UTC. Only the modules named here are frozen: one you leave out,
+    such as app.game.control, keeps the real clock. now() with no time zone is that instant as a
+    naive local time, the same as the real datetime.now().
     """
 
     def freeze(frozen: datetime, *modules: str) -> None:
@@ -250,8 +258,8 @@ def assert_error() -> Callable[[Response, int, ErrorCode], None]:
 
 @pytest.fixture
 def client(db: Session) -> TestClient:
-    """API client on the test session: endpoints see the rows a test made, and all writes are rolled
-    back after the test."""
+    """API client whose requests use the test session: endpoints see the rows a test made with
+    the factories below, and everything they write is rolled back after the test."""
     app = create_app()
     app.dependency_overrides[get_db] = lambda: db
     return TestClient(app)
@@ -259,8 +267,8 @@ def client(db: Session) -> TestClient:
 
 @pytest.fixture
 def login(client: TestClient) -> Callable[[str, str], Response]:
-    """POST /auth/login. The client's cookies are cleared after, so the refresh cookie doesn't leak;
-    tests send it with `refresh`."""
+    """POST /auth/login with an email and a password. The client's cookies are cleared after,
+    so the refresh cookie doesn't leak into later requests; tests send it with `refresh`."""
 
     def send(email: str, password: str) -> Response:
         form = {"username": email, "password": password}

@@ -22,8 +22,9 @@ _room_numbers = count(1000)
 
 
 def location_row(room_number: str, /, **fields: Any) -> Location:
-    """An active location with that room number, its answer and one entrance, not yet added.
-    `fields` win, `room_number` too."""
+    """An active location with that room number, its answer and one entrance, not yet added
+    (make_location adds one to `db`; content_fixtures also commits some). `fields` win, a
+    `room_number` among them too."""
     values: dict[str, Any] = {
         "name": f"Test room {room_number}",
         "building_name": "Test Building",
@@ -107,8 +108,9 @@ _SAMPLE_RATE = 48000
 
 @pytest.fixture
 def make_audio() -> Callable[..., bytes]:
-    """A silent mono recording `seconds` long (PyAV): make(seconds, kind="mp3", title=None). `kind`
-    is a key of _AUDIO_FILE_FORMATS; a title is written as a tag, as in a real upload."""
+    """A silent mono recording `seconds` long, made with PyAV: make(seconds, kind, title=...),
+    `kind` one of _AUDIO_FILE_FORMATS (default "mp3"). A title is written as a tag on the file and
+    on the stream, as in a real upload."""
 
     def make(seconds: float, kind: str = "mp3", title: str | None = None) -> bytes:
         container_format, encoder = _AUDIO_FILE_FORMATS[kind]

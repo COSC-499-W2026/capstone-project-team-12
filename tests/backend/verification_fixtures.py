@@ -1,7 +1,7 @@
 """Factories for verification tables (photo_attempts), and the games, photos and helpers the photo
-tests share. Registered in conftest.py through `pytest_plugins`, next to content_fixtures and
-game_fixtures, because conftest.py is already over 500 lines. Test files import the constants and
-plain helpers from here; the fixtures need no import."""
+tests share. Registered in conftest.py through `pytest_plugins`, next to the other fixture modules
+(content_row_fixtures, content_fixtures, game_fixtures), to keep conftest.py under 500 lines. Test
+files import the constants and plain helpers from here; the fixtures need no import."""
 
 import io
 from collections.abc import Callable, Iterator
