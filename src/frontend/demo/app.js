@@ -1,4 +1,6 @@
 import { api, signedIn, whenSignedOut } from "./api.js";
+import { renderAdminStaff, renderAdminUsers } from "./admin.js";
+import { renderContent, renderContentImport, renderContentLocations } from "./content.js";
 import { renderGame, renderSummary } from "./game.js";
 import { badgeIcon, uiIcon } from "./icons.js";
 import { renderClass, renderClasses } from "./teacher.js";
@@ -16,13 +18,18 @@ const ROUTES = [
   [/^\/leaderboard$/, renderLeaderboard, "student"],
   [/^\/history$/, renderHistory, "student"],
   [/^\/profile$/, renderProfile, "any"],
-  [/^\/teach\/classes$/, renderClasses, "staff"],
-  [/^\/teach\/classes\/([\w-]+)$/, (id) => renderClass(id), "staff"],
+  // staff, and students who assist a class (TAs are usually students)
+  [/^\/teach\/classes$/, renderClasses, "teach"],
+  [/^\/teach\/classes\/([\w-]+)$/, (id) => renderClass(id), "teach"],
+  [/^\/content$/, renderContent, "staff"],
+  [/^\/content\/locations$/, () => renderContentLocations(), "staff"],
+  [/^\/content\/locations\/([\w-]+)$/, (id) => renderContentLocations(id), "staff"],
+  [/^\/content\/import$/, renderContentImport, "staff"],
+  [/^\/admin\/users$/, renderAdminUsers, "admin"],
+  [/^\/admin\/staff$/, renderAdminStaff, "admin"],
 ];
 
 export const DIFFICULTIES = { 1: "Basic", 2: "Advancing", 3: "Challenging" };
-// The demo content has clues for difficulty 1 only
-const DEMO_DIFFICULTIES = [1, 2];
 export const LANGUAGES = { ja: "Japanese", zh: "Chinese", fr: "French", de: "German", ko: "Korean", es: "Spanish" };
 
 let profile = null;
@@ -41,26 +48,36 @@ export function playLanguage(p) {
   return p.classes.find((c) => c.id === p.current_class_id)?.language || p.preferred_language || "ja";
 }
 
+const HOMES = { student: "/home", staff: "/teach/classes", admin: "/admin/users" };
+
 function homeFor(p) {
-  return p.role === "staff" ? "/teach/classes" : "/home";
+  return HOMES[p.role] || "/home";
 }
 
 function renderNav(p) {
   const nav = document.getElementById("nav");
-  document.body.classList.toggle("teach", p?.role === "staff");
+  document.body.classList.toggle("teach", p?.role === "staff" || p?.role === "admin");
   if (!p) {
     nav.replaceChildren();
     return;
   }
   const links =
     p.role === "staff"
-      ? [h("a", { href: "#/teach/classes" }, "Classes")]
+      ? [h("a", { href: "#/teach/classes" }, "Classes"), h("a", { href: "#/content" }, "Content")]
+      : p.role === "admin"
+      ? [h("a", { href: "#/admin/users" }, "Accounts"), h("a", { href: "#/admin/staff" }, "Staff")]
       : [
           h("a", { href: "#/home", "aria-label": "Home", title: "Home" }, uiIcon("home")),
           h("a", { href: "#/leaderboard" }, "Leaderboard"),
           h("a", { href: "#/history" }, "History"),
         ];
   nav.replaceChildren(...links, accountMenu(p));
+  // a student who assists a class also gets the class pages
+  if (p.role === "student") {
+    api.get("/teacher/classes").then((classes) => {
+      if (classes.length) nav.insertBefore(h("a", { href: "#/teach/classes" }, "Teaching"), nav.lastElementChild);
+    }, (error) => console.warn(error));
+  }
 }
 
 // The account icon opens a small menu: the profile page and Log out
@@ -95,6 +112,7 @@ const LINK_PAGES = {
   "/reset-password": (token) => renderNewPassword(token, "/auth/reset-password", "Reset your password"),
   "/set-password": (token) => renderNewPassword(token, "/auth/set-password", "Set your password"),
   "/verify-email": (token) => renderVerifyEmail(token),
+  "/resend-verification": () => renderResendVerification(),
 };
 
 // Email links point at /reset-password?token=... (APP_BASE_URL); the page routes behind #
@@ -125,7 +143,8 @@ async function route() {
     const match = path.match(pattern);
     if (!match) continue;
     if (area === "public") return go(homeFor(p));
-    if (area !== "any" && area !== (p.role === "staff" ? "staff" : "student")) return go(homeFor(p));
+    const allowed = area === "any" || area === p.role || (area === "teach" && p.role !== "admin");
+    if (!allowed) return go(homeFor(p));
     return render(...match.slice(1));
   }
   go(homeFor(p));
@@ -159,6 +178,29 @@ function renderLogin() {
     }, h("label", {}, "Email", email), h("label", {}, "Password", password), submit),
     h("p", { class: "muted" }, h("a", { href: "#/forgot-password" }, "Forgot your password?")),
     h("p", { class: "muted" }, "No account yet? ", h("a", { href: "#/register" }, "Register")),
+    h("p", { class: "muted" }, h("a", { href: "#/resend-verification" }, "Didn't get the verification email?")),
+  );
+}
+
+// Same answer whether or not the address has an account, as for forgot-password
+function renderResendVerification() {
+  const email = h("input", { type: "email", required: true, autocomplete: "username" });
+  const submit = h("button", { class: "btn big", type: "submit" }, "Send the link again");
+  const sent = h("div", {});
+  mount(
+    h("h1", {}, "Verify your email"),
+    h("form", {
+      class: "card stack",
+      onsubmit: (event) => {
+        event.preventDefault();
+        busy(submit, async () => {
+          await api.post("/auth/resend-verification", { email: email.value.trim() });
+          sent.replaceChildren(h("p", { class: "card" }, "If this email has an unverified account, a new link is on its way."));
+        });
+      },
+    }, h("label", {}, "Email", email), submit),
+    sent,
+    h("p", { class: "muted" }, h("a", { href: signedIn() ? "#/" : "#/login" }, "Back")),
   );
 }
 
@@ -314,9 +356,42 @@ async function renderHome() {
     openGame
       ? h("button", { class: "btn big home-play", onclick: () => go(`/play/${openGame.session_id}`) }, "Resume game")
       : h("button", { class: "btn big home-play", onclick: () => go("/play/new") }, "Start a game"),
+    invitationsCard(() => renderHome()),
     stats && challengesCard(stats.daily_challenges),
     achievements && allBadgesCard(achievements),
   );
+}
+
+// TA invitations the account can still answer (staff and students); nothing when there are none
+export function invitationsCard(redraw) {
+  const card = h("div", {});
+  api.get("/me/invitations").then((items) => {
+    if (!items.length) return;
+    card.replaceChildren(
+      h("div", { class: "card stack" },
+        h("h2", {}, "Teaching assistant invitations"),
+        items.map((invite) => {
+          const answer = (verb) => (event) => busy(event.currentTarget, async () => {
+            await api.post(`/me/invitations/${invite.id}/${verb}`, {});
+            if (verb === "decline") {
+              toast("Invitation declined");
+              return redraw();
+            }
+            toast(`You now assist ${invite.class_name}`);
+            go(`/teach/classes/${invite.class_id}`);
+          });
+          return h("div", { class: "row", style: "justify-content: space-between" },
+            h("span", {}, h("b", {}, invite.class_name), h("span", { class: "muted" }, ` · answer by ${formatDate(invite.expires_at)}`)),
+            h("span", { class: "row" },
+              h("button", { class: "btn small", onclick: answer("accept") }, "Accept"),
+              h("button", { class: "btn ghost small", onclick: answer("decline") }, "Decline"),
+            ),
+          );
+        }),
+      ),
+    );
+  }, (error) => console.warn(error));
+  return card;
 }
 
 // Class switcher (spec: profile): the student's active classes, newest first, and Practice
@@ -506,7 +581,7 @@ async function renderNewGame() {
     mount(h("h1", {}, "Before you play"), bilingualBlock("permissions"), allow);
     return;
   }
-  const difficulty = h("select", {}, DEMO_DIFFICULTIES.map((value) => h("option", { value }, DIFFICULTIES[value])));
+  const difficulty = h("select", {}, [1, 2, 3].map((value) => h("option", { value }, DIFFICULTIES[value])));
   const mode = h("select", {},
     p.current_class_id && h("option", { value: "class" }, "My class"),
     h("option", { value: "practice" }, "Practice"),
@@ -631,7 +706,7 @@ function statisticsCard(rows) {
 async function renderProfile() {
   const p = await me(true);
   let openGame = null;
-  if (p.role !== "staff") {
+  if (p.role === "student") {
     try {
       openGame = await api.get("/games/current");
     } catch (error) {
@@ -648,8 +723,8 @@ async function renderProfile() {
         h("span", { class: "muted" }, "Role"), h("b", {}, p.role),
       ),
     ),
-    p.role !== "staff" && classesCard(p, openGame),
-    p.role !== "staff" && practiceCard(p, openGame),
+    p.role === "student" && classesCard(p, openGame),
+    p.role === "student" && practiceCard(p, openGame),
     passwordCard(),
     h("button", { class: "btn ghost", onclick: logOut }, "Log out"),
   );
