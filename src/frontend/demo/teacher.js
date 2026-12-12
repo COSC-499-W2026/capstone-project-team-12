@@ -59,27 +59,39 @@ export async function renderClasses() {
   );
 }
 
-// The newest active code large on screen, the others below; each active one with Deactivate
+// The newest active code large on screen; every code, the newest first, in a compact list below it
 async function codeList(classId, archived, redraw) {
   const codes = await api.get(`/teacher/classes/${classId}/access-codes`);
   if (!codes.length) return [h("p", { class: "muted" }, "No access codes yet.")];
   const newestActive = codes.find((code) => code.is_active);
-  return codes.map((code) => {
+  const rows = codes.map((code) => {
     const deactivate = code.is_active && !archived ? h("button", { class: "btn ghost small" }, "Deactivate") : null;
     deactivate?.addEventListener("click", () => busy(deactivate, async () => {
       await api.patch(`/teacher/access-codes/${code.id}`);
       toast(`${formatCode(code.code)} no longer works for new students`);
       redraw();
     }));
-    const uses = `${code.uses_count}${code.max_uses ? ` / ${code.max_uses}` : ""} used`;
-    const note = code.is_active
-      ? h("span", { class: "muted" }, `${uses} · expires ${formatDate(code.expires_at)}`)
-      : h("span", {}, h("span", { class: "pill bad" }, "Inactive"), h("span", { class: "muted", style: "margin-left: 6px" }, uses));
-    return h("div", { class: "stack" },
-      code === newestActive ? h("div", { class: "code" }, formatCode(code.code)) : h("b", {}, formatCode(code.code)),
-      h("div", { class: "row", style: "justify-content: space-between" }, note, deactivate),
+    const uses = `${code.uses_count}${code.max_uses ? ` / ${code.max_uses}` : ""}`;
+    return h("tr", {},
+      h("td", { class: "mono" }, formatCode(code.code)),
+      h("td", {}, uses),
+      h("td", {}, code.is_active ? formatDay(code.expires_at) : h("span", { class: "pill bad" }, "Inactive")),
+      h("td", {}, deactivate),
     );
   });
+  return [
+    newestActive ? h("div", { class: "code" }, formatCode(newestActive.code)) : h("p", { class: "muted" }, "No active code. Generate one for new students."),
+    h("div", { class: "table-wrap code-list" },
+      h("table", {},
+        h("thead", {}, h("tr", {}, ["Code", "Used", "Expires", ""].map((c) => h("th", {}, c)))),
+        h("tbody", {}, rows),
+      ),
+    ),
+  ];
+}
+
+function formatDay(value) {
+  return value ? new Date(value).toLocaleDateString() : "—";
 }
 
 // Codes are stored as 8 characters and shown as K7PM-3QXD
@@ -133,8 +145,14 @@ export async function renderClass(id) {
   const start = h("input", { type: "date", value: weekAgo.toLocaleDateString("en-CA") });
   const end = h("input", { type: "date", value: today.toLocaleDateString("en-CA") });
   const target = h("input", { type: "number", min: 1, value: 10, style: "width: 90px" });
-  const exportButton = h("button", { class: "btn" }, "Export participation CSV");
-  exportButton.addEventListener("click", () => busy(exportButton, () => downloadCsv(id, start.value, end.value, target.value)));
+  const reportArea = h("div", {});
+  const showReport = h("button", { class: "btn" }, "Show participation");
+  showReport.addEventListener("click", () => busy(showReport, async () => {
+    const query = new URLSearchParams({ start_date: start.value, end_date: end.value, target_locations: target.value });
+    const response = await api.download(`/teacher/classes/${id}/participation.csv?${query}`);
+    const name = `${info.name} participation ${start.value} to ${end.value}.csv`;
+    reportArea.replaceChildren(participationView(parseCsv(await response.text()), name));
+  }));
 
   const analyticsArea = h("div", {}, h("p", { class: "muted" }, "Loading…"));
   const studentsArea = h("div", {}, h("p", { class: "muted" }, "Loading…"));
@@ -168,13 +186,17 @@ export async function renderClass(id) {
         owner && !archived && taForm(id),
         h("h2", {}, "Settings"),
         h("label", { class: "row" }, toggle, "Class leaderboard"),
-        h("h2", { style: "margin-top: 8px" }, "Participation export"),
-        h("div", { class: "row" }, h("label", {}, "From", start), h("label", {}, "To", end), h("label", {}, "Target locations", target)),
-        exportButton,
       ),
     ),
     h("div", { class: "card" }, h("h2", {}, "Class analytics"), analyticsArea),
     h("div", { class: "card" }, h("h2", {}, "Students"), studentsArea),
+    h("div", { class: "card stack" },
+      h("h2", {}, "Participation"),
+      h("p", { class: "muted" }, "Locations each student completed in class games between these dates, against a target. Choose the columns, then download a file that opens in Excel."),
+      h("div", { class: "row" }, h("label", {}, "From", start), h("label", {}, "To", end), h("label", {}, "Target locations", target)),
+      showReport,
+      reportArea,
+    ),
     h("div", { class: "card stack" },
       h("h2", {}, "Clue plays"),
       h("p", { class: "muted" }, "How often each student played each clue, for the dates above"),
@@ -231,15 +253,25 @@ function seconds(value) {
   return value < 60 ? `${Math.round(value)} s` : `${Math.round(value / 60)} min`;
 }
 
-// Analytics and clue plays name locations by id only; staff may read the locations, so each row
-// shows its room. Falls back to the id if that fails.
+// Analytics and clue plays name locations by id only. Staff may read the locations, so each row
+// shows its room; a TA who is a student may not (room numbers are the answers), so the page numbers
+// the locations instead, the same way in every table on the page.
 async function locationNames() {
+  let rooms = new Map();
   try {
-    const locations = await api.get("/content/locations");
-    return new Map(locations.map((l) => [l.id, l.room_number || l.name]));
+    rooms = new Map((await api.get("/content/locations")).map((l) => [l.id, l.room_number || l.name]));
   } catch {
-    return new Map();
+    // 403 for a student TA
   }
+  const aliases = new Map();
+  return {
+    hidden: rooms.size === 0,
+    get(id) {
+      if (rooms.has(id)) return rooms.get(id);
+      if (!aliases.has(id)) aliases.set(id, `Location ${aliases.size + 1}`);
+      return aliases.get(id);
+    },
+  };
 }
 
 function plays(value) {
@@ -261,11 +293,12 @@ function analyticsView(a, names) {
         h("thead", {}, h("tr", {}, ["Location", "Finished", "Completed", "Failed", "Success", "Photos", "Avg time", "Avg clue plays", "GPS overrides", "Flagged"].map((c) => h("th", {}, c)))),
         h("tbody", {},
           a.locations.map((l) =>
-            h("tr", {}, [names.get(l.location_id) || l.location_id, l.finished, l.completed, l.failed, l.finished ? percent(l.success_rate) : "—", l.photo_attempts, seconds(l.average_time_seconds), plays(l.average_clue_plays), l.gps_overrides, l.flagged_results].map((v) => h("td", {}, v))),
+            h("tr", {}, [names.get(l.location_id), l.finished, l.completed, l.failed, l.finished ? percent(l.success_rate) : "—", l.photo_attempts, seconds(l.average_time_seconds), plays(l.average_clue_plays), l.gps_overrides, l.flagged_results].map((v) => h("td", {}, v))),
           ),
         ),
       ),
       !a.locations.length && h("p", { class: "muted" }, "No locations finished yet (completed or failed). Skipped locations don't count."),
+      names.hidden && h("p", { class: "muted" }, "Room numbers are hidden from teaching assistants, since they are the answers, so locations are numbered."),
     ),
   );
 }
@@ -325,7 +358,7 @@ function cluePlaysView(page, names) {
       h("thead", {}, h("tr", {}, ["Student", "Game started", "Location", "Plays", "Result"].map((c) => h("th", {}, c)))),
       h("tbody", {},
         page.items.map((p) =>
-          h("tr", {}, [p.username, formatDate(p.game_started_at), names.get(p.location_id) || p.location_id, p.clue_plays, p.skip_reason ? `${p.result} (${p.skip_reason})` : p.result].map((v) => h("td", {}, v))),
+          h("tr", {}, [p.username, formatDate(p.game_started_at), names.get(p.location_id), p.clue_plays, p.result].map((v) => h("td", {}, v))),
         ),
       ),
     ),
@@ -333,14 +366,105 @@ function cluePlaysView(page, names) {
   );
 }
 
-async function downloadCsv(id, startDate, endDate, targetLocations) {
-  const query = new URLSearchParams({ start_date: startDate, end_date: endDate, target_locations: targetLocations });
-  const response = await api.download(`/teacher/classes/${id}/participation.csv?${query}`);
-  const blob = await response.blob();
-  const name = /filename="?([^";]+)"?/.exec(response.headers.get("Content-Disposition") || "")?.[1] || "participation.csv";
+// The participation export (participation.csv) shown as a table with plain column names; the
+// teacher picks the columns and downloads them as a CSV that Excel opens with the right characters
+const PARTICIPATION_COLUMNS = {
+  username: "Student",
+  enrollment_status: "Status",
+  distinct_completed_locations: "Locations completed",
+  target_locations: "Target",
+  participation_percent: "Participation (%)",
+  sessions: "Games played",
+  active_days: "Days played",
+  points: "Points",
+  badges: "Badges earned",
+  is_active_enrollment: "In the class now",
+  student_id: "Student ID",
+};
+const HIDDEN_BY_DEFAULT = new Set(["is_active_enrollment", "student_id"]);
+
+function participationValue(key, value) {
+  if (key === "is_active_enrollment") return value === "True" ? "Yes" : "No";
+  if (key === "enrollment_status") return value.charAt(0).toUpperCase() + value.slice(1);
+  return value;
+}
+
+function participationView(rows, fileName) {
+  if (rows.length < 2) return h("p", { class: "muted" }, "No students in this class yet");
+  const [header, ...data] = rows;
+  const keys = Object.keys(PARTICIPATION_COLUMNS).filter((key) => header.includes(key));
+  const records = data.filter((r) => r.length === header.length).map((r) => Object.fromEntries(header.map((key, i) => [key, participationValue(key, r[i])])));
+  const chosen = new Set(keys.filter((key) => !HIDDEN_BY_DEFAULT.has(key)));
+  const tableArea = h("div", {});
+  const draw = () => {
+    const shown = keys.filter((key) => chosen.has(key));
+    tableArea.replaceChildren(h("div", { class: "table-wrap" },
+      h("table", {},
+        h("thead", {}, h("tr", {}, shown.map((key) => h("th", {}, PARTICIPATION_COLUMNS[key])))),
+        h("tbody", {}, records.map((r) => h("tr", {}, shown.map((key) => h("td", {}, r[key]))))),
+      ),
+    ));
+  };
+  const boxes = keys.map((key) => {
+    const box = h("input", { type: "checkbox", checked: chosen.has(key) });
+    box.addEventListener("change", () => {
+      if (box.checked) chosen.add(key);
+      else chosen.delete(key);
+      draw();
+    });
+    return h("label", { class: "row", style: "gap: 4px" }, box, PARTICIPATION_COLUMNS[key]);
+  });
+  const download = h("button", { class: "btn" }, "Download (Excel)");
+  download.addEventListener("click", () => {
+    const shown = keys.filter((key) => chosen.has(key));
+    const lines = [shown.map((key) => PARTICIPATION_COLUMNS[key]), ...records.map((r) => shown.map((key) => r[key]))];
+    // the byte order mark makes Excel read the file as UTF-8, so Japanese names show correctly
+    saveFile(new Blob(["\u{feff}" + lines.map(csvLine).join("\r\n")], { type: "text/csv;charset=utf-8" }), fileName);
+  });
+  draw();
+  return h("div", { class: "stack" },
+    h("div", { class: "row", style: "flex-wrap: wrap; gap: 6px 14px" }, boxes),
+    tableArea,
+    download,
+  );
+}
+
+// Quoted fields may hold commas, quotes and line breaks (RFC 4180)
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') {
+        field += '"';
+        i += 1;
+      } else if (c === '"') quoted = false;
+      else field += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ",") {
+      row.push(field);
+      field = "";
+    } else if (c === "\n") {
+      row.push(field.replace(/\r$/, ""));
+      rows.push(row);
+      row = [];
+      field = "";
+    } else field += c;
+  }
+  if (field || row.length) rows.push([...row, field]);
+  return rows;
+}
+
+function csvLine(values) {
+  return values.map((v) => (/[",\r\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v)).join(",");
+}
+
+function saveFile(blob, name) {
   const link = h("a", { href: URL.createObjectURL(blob), download: name });
   document.body.append(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(link.href);
 }

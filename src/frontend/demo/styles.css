@@ -248,15 +248,32 @@ select {
 }
 
 .code {
-  padding: 18px;
+  padding: 14px;
   border-radius: var(--radius);
   background: var(--night);
   color: var(--on-night);
   font-family: ui-monospace, Menlo, monospace;
-  font-size: 40px;
+  font-size: clamp(22px, 4vw, 32px);
   font-weight: 800;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.1em;
   text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* every access code of a class: one line each, scrolling once there are many */
+.code-list {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.code-list td {
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.mono {
+  font-family: ui-monospace, Menlo, monospace;
+  font-weight: 700;
 }
 
 table {
