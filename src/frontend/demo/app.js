@@ -1,4 +1,4 @@
-import { api, signedIn, whenSignedOut } from "./api.js";
+import { ApiError, api, signedIn, whenSignedOut } from "./api.js";
 import { renderAdminStaff, renderAdminUsers } from "./admin.js";
 import { renderContent, renderContentImport, renderContentLocations } from "./content.js";
 import { renderGame, renderSummary } from "./game.js";
@@ -21,10 +21,10 @@ const ROUTES = [
   // staff, and students who assist a class (TAs are usually students)
   [/^\/teach\/classes$/, renderClasses, "teach"],
   [/^\/teach\/classes\/([\w-]+)$/, (id) => renderClass(id), "teach"],
-  [/^\/content$/, renderContent, "staff"],
-  [/^\/content\/locations$/, () => renderContentLocations(), "staff"],
-  [/^\/content\/locations\/([\w-]+)$/, (id) => renderContentLocations(id), "staff"],
-  [/^\/content\/import$/, renderContentImport, "staff"],
+  [/^\/content$/, renderContent, "content"],
+  [/^\/content\/locations$/, () => renderContentLocations(), "content"],
+  [/^\/content\/locations\/([\w-]+)$/, (id) => renderContentLocations(id), "content"],
+  [/^\/content\/import$/, renderContentImport, "content"],
   [/^\/admin\/users$/, renderAdminUsers, "admin"],
   [/^\/admin\/staff$/, renderAdminStaff, "admin"],
 ];
@@ -39,8 +39,24 @@ export function go(path) {
 }
 
 export async function me(refresh = false) {
-  if (!profile || refresh) profile = await api.get("/me/profile");
+  if (!profile || refresh) {
+    const fresh = await api.get("/me/profile");
+    if (fresh.role === "staff") fresh.can_manage_content = await hasContentRights();
+    profile = fresh;
+  }
   return profile;
+}
+
+// The profile doesn't say whether a teacher has content rights. An empty new location is refused
+// with 403 without them and with 422 (nothing saved) with them, so the page asks that once.
+async function hasContentRights() {
+  try {
+    await api.post("/content/locations", {});
+    return true;
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 403 || error.status === 422)) return error.status === 422;
+    throw error;
+  }
 }
 
 // The language the student plays in: the current class's, else the Practice language
@@ -63,7 +79,7 @@ function renderNav(p) {
   }
   const links =
     p.role === "staff"
-      ? [h("a", { href: "#/teach/classes" }, "Classes"), h("a", { href: "#/content" }, "Content")]
+      ? [h("a", { href: "#/teach/classes" }, "Classes"), p.can_manage_content && h("a", { href: "#/content" }, "Content")].filter(Boolean)
       : p.role === "admin"
       ? [h("a", { href: "#/admin/users" }, "Accounts"), h("a", { href: "#/admin/staff" }, "Staff")]
       : [
@@ -143,7 +159,12 @@ async function route() {
     const match = path.match(pattern);
     if (!match) continue;
     if (area === "public") return go(homeFor(p));
-    const allowed = area === "any" || area === p.role || (area === "teach" && p.role !== "admin");
+    // the content pages are for teachers with content rights only
+    const allowed =
+      area === "any" ||
+      area === p.role ||
+      (area === "teach" && p.role !== "admin") ||
+      (area === "content" && p.role === "staff" && p.can_manage_content);
     if (!allowed) return go(homeFor(p));
     return render(...match.slice(1));
   }
