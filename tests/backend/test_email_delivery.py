@@ -109,11 +109,13 @@ def smtp(monkeypatch: pytest.MonkeyPatch) -> type[FakeSmtp]:
 
 
 def test_smtp_mailer_sends_the_rendered_email(smtp: type[FakeSmtp]) -> None:
-    mailer = SmtpMailer(settings(smtp_host="mailpit", smtp_port=1025, mail_from="Hunt <a@b.ca>"))
+    mailer = SmtpMailer(
+        settings(smtp_host="mailpit", smtp_port=1025, mail_from="LingoHunt <a@b.ca>")
+    )
     mailer.send(mail(EmailKind.RESET_PASSWORD))
     assert smtp.calls == ["connect mailpit:1025", "send", "quit"]  # Mailpit: no TLS, no login
     (message,) = smtp.sent
-    assert (message["From"], message["To"]) == ("Hunt <a@b.ca>", "student@example.com")
+    assert (message["From"], message["To"]) == ("LingoHunt <a@b.ca>", "student@example.com")
     assert message["Subject"] == "Reset your password"
     assert message["Date"] and message["Message-ID"].endswith("@b.ca>")  # spam filters want both
     assert "token=tok-en_1" in message.get_content()

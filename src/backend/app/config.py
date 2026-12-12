@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     smtp_starttls: bool = False
     smtp_username: str = ""
     smtp_password: str = ""
-    mail_from: str = "Hunt <no-reply@localhost>"
+    mail_from: str = "LingoHunt <no-reply@localhost>"
     # where the links in emails point: the web app, whose pages read the token from the link
     app_base_url: str = "http://localhost:5173"
     media_dir: str = "/data/media"

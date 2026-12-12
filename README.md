@@ -1,4 +1,4 @@
-# Team 12
+# LingoHunt (Team 12)
 
 ## Project Structure
 
@@ -33,7 +33,7 @@ All diagrams are drawn in draw.io. The source files are in our shared Google Dri
 
 ![System architecture](docs/architecture/system_architecture.svg)
 
-Milestone 1 is the backend only. API consumers (Swagger UI, the GPS replay script, and a Postman collection and photo-set simulation script (planned)) call the FastAPI backend over HTTPS with a JWT. In Milestone 2 the React web app (student app, teacher portal and admin panel) is added behind nginx.
+Milestone 1 is the backend only. API consumers (Swagger UI at `/docs`, whose OpenAPI spec at `/openapi.json` can be imported into Postman, and the GPS replay script) call the FastAPI backend over HTTPS with a JWT. In Milestone 2 the React web app (student app, teacher portal and admin panel) is added behind nginx.
 
 Inside the backend container, the routers under `/api/v1` handle requests and pass them to five components. The components share a core (`config`, `db`, `errors`, `models` and shared `services` such as storage, email, audio and rate limiting), and they only call each other through each component's `interface.py`, which `utils/dep_graph.py --check` enforces in CI. Data lives in PostgreSQL 16 (stores D1 to D7) and a media volume (D8) for clue audio, feedback audio and photos. A scheduler container runs the CLI jobs (`send-emails` every minute, `expire-sessions` every 5 minutes and `purge-media` daily) and emails go out through an SMTP provider.
 
