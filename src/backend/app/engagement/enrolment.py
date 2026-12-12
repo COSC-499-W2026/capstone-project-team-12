@@ -10,8 +10,23 @@ from sqlalchemy.orm import Session
 from app.errors import AppError, ErrorCode
 from app.models.accounts import ClassStaff, User
 from app.models.engagement import AccessCode, Class, ClassEnrollment
-from app.models.enums import ClassStaffRole, EnrollmentEndReason, Language, UserRole
+from app.models.enums import (
+    ClassStaffRole,
+    EnrollmentEndReason,
+    EnrollmentStatus,
+    Language,
+    UserRole,
+)
 from app.services.locks import lock_user
+
+
+def enrollment_status(enrollment: ClassEnrollment) -> EnrollmentStatus:
+    """Return the status shown in classroom reports for an enrolment."""
+    if enrollment.is_active:
+        return EnrollmentStatus.ACTIVE
+    if enrollment.end_reason is None:
+        raise ValueError("Inactive enrollment is missing an end reason")
+    return EnrollmentStatus(enrollment.end_reason)
 
 
 def get_class_language(class_id: UUID, db: Session) -> Language | None:

@@ -9,7 +9,7 @@ from sqlalchemy import Date, cast, func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.engagement.class_statistics import _enrollment_status
+from app.engagement.enrolment import enrollment_status
 from app.errors import AppError, ErrorCode
 from app.models.accounts import User
 from app.models.engagement import ClassEnrollment, PointsLedger, UserAchievement
@@ -222,7 +222,7 @@ def get_class_participation(
                 student_id=student.id,
                 username=student.username,
                 is_active_enrollment=enrollment.is_active,
-                enrollment_status=_enrollment_status(enrollment),
+                enrollment_status=enrollment_status(enrollment),
                 distinct_completed_locations=count,
                 target_locations=target_locations,
                 sessions=sessions.get(student.id, 0),
