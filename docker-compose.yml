@@ -25,7 +25,7 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-hunt}:${POSTGRES_PASSWORD:-hunt}@db:5432/${POSTGRES_DB:-hunt}
       SMTP_HOST: mailpit
       SMTP_PORT: "1025"
-    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1"
+    command: sh -c "alembic upgrade head && python -m app.cli load-demo-data && uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1"
     ports:
       - "8000:8000"
     volumes:
@@ -50,6 +50,19 @@ services:
     command: ["/usr/local/bin/supercronic", "/app/crontab"]
     volumes:
       - media:/data/media
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # demo branch only: plays the demo class's games once the API is up (LOAD_DEMO_DATA=true)
+  demo-games:
+    build: ./src/backend
+    image: hunt-api:dev
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-hunt}:${POSTGRES_PASSWORD:-hunt}@db:5432/${POSTGRES_DB:-hunt}
+    command: ["python", "-m", "app.cli", "play-demo-games"]
+    restart: "no"
     depends_on:
       api:
         condition: service_healthy

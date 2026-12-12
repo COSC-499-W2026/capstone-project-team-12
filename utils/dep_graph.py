@@ -51,7 +51,7 @@ COMPONENTS = {
 # models: all ORM models (shared schema); services: services used by several components;
 # errors: AppError and the error codes every component raises
 CORE = {"config", "db", "errors", "models", "services"}
-ENTRY = {"main", "api", "cli"}  # HTTP API and command-line jobs
+ENTRY = {"main", "api", "cli", "demo_data"}  # HTTP API and command-line jobs
 # The email job commits after each send, like an entry point (see its docstring)
 MAY_COMMIT = {"app.services.email_sender"}
 

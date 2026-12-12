@@ -1,0 +1,313 @@
+import { api } from "./api.js";
+import { DIFFICULTIES, LANGUAGES, go, leaderboardTable } from "./app.js";
+import { busy, formatDate, h, mount, percent, showError, toast } from "./ui.js";
+
+// ---- /teach/classes: the teacher's classes and a form to create one
+
+export async function renderClasses() {
+  const classes = await api.get("/teacher/classes");
+  const name = h("input", { required: true, placeholder: "JAPN 101 - Fall 2026" });
+  const semester = h("input", { required: true, placeholder: "2026W1", pattern: "\\d{4}(W|S)[12]" });
+  const language = h("select", {}, Object.entries(LANGUAGES).map(([value, label]) => h("option", { value }, label)));
+  const create = h("button", { class: "btn", type: "submit" }, "Create class");
+  const created = h("div", {});
+  mount(
+    h("h1", {}, "My classes"),
+    h("div", { class: "grid2" },
+      h("div", {},
+        classes.length
+          ? classes.map((c) =>
+              h("a", { class: "card", href: `#/teach/classes/${c.class_id}`, style: "display: block; text-decoration: none; color: inherit" },
+                h("div", { class: "row", style: "justify-content: space-between" },
+                  h("b", {}, c.name),
+                  h("span", { class: c.archived_at ? "pill warn" : "pill" }, c.archived_at ? "Archived" : c.staff_role),
+                ),
+                h("p", { class: "muted" }, `${LANGUAGES[c.target_language]} · ${c.semester}`),
+              ),
+            )
+          : h("p", { class: "card muted" }, "No classes yet"),
+      ),
+      h("div", {},
+        h("form", {
+          class: "card stack",
+          onsubmit: (event) => {
+            event.preventDefault();
+            busy(create, async () => {
+              const result = await api.post("/teacher/classes", { name: name.value.trim(), semester: semester.value.trim(), language: language.value });
+              created.replaceChildren(
+                h("div", { class: "card stack" },
+                  h("h2", {}, `${result.name} created`),
+                  h("p", { class: "muted" }, "Students join with this code"),
+                  h("div", { class: "code" }, formatCode(result.access_code)),
+                  h("button", { class: "btn ghost", onclick: () => go(`/teach/classes/${result.class_id}`) }, "Open class"),
+                ),
+              );
+            });
+          },
+        },
+          h("h2", {}, "New class"),
+          h("label", {}, "Name", name),
+          h("label", {}, "Semester (UBC term code)", semester),
+          h("label", {}, "Target language (fixed after creation)", language),
+          create,
+        ),
+        created,
+      ),
+    ),
+  );
+}
+
+// The newest active code large on screen, the others below; each active one with Deactivate
+async function codeList(classId, archived, redraw) {
+  const codes = await api.get(`/teacher/classes/${classId}/access-codes`);
+  if (!codes.length) return [h("p", { class: "muted" }, "No access codes yet.")];
+  const newestActive = codes.find((code) => code.is_active);
+  return codes.map((code) => {
+    const deactivate = code.is_active && !archived ? h("button", { class: "btn ghost small" }, "Deactivate") : null;
+    deactivate?.addEventListener("click", () => busy(deactivate, async () => {
+      await api.patch(`/teacher/access-codes/${code.id}`);
+      toast(`${formatCode(code.code)} no longer works for new students`);
+      redraw();
+    }));
+    const uses = `${code.uses_count}${code.max_uses ? ` / ${code.max_uses}` : ""} used`;
+    const note = code.is_active
+      ? h("span", { class: "muted" }, `${uses} · expires ${formatDate(code.expires_at)}`)
+      : h("span", {}, h("span", { class: "pill bad" }, "Inactive"), h("span", { class: "muted", style: "margin-left: 6px" }, uses));
+    return h("div", { class: "stack" },
+      code === newestActive ? h("div", { class: "code" }, formatCode(code.code)) : h("b", {}, formatCode(code.code)),
+      h("div", { class: "row", style: "justify-content: space-between" }, note, deactivate),
+    );
+  });
+}
+
+// Codes are stored as 8 characters and shown as K7PM-3QXD
+function formatCode(code) {
+  const plain = code.replace("-", "");
+  return plain.length === 8 ? `${plain.slice(0, 4)}-${plain.slice(4)}` : code;
+}
+
+// ---- /teach/classes/:id: access codes, settings, leaderboard, analytics and the export
+
+export async function renderClass(id) {
+  const classes = await api.get("/teacher/classes");
+  const info = classes.find((c) => c.class_id === id);
+  if (!info) {
+    showError({ message: "Class not found" });
+    return go("/teach/classes");
+  }
+  const owner = info.staff_role === "owner";
+  const archived = Boolean(info.archived_at);
+
+  const codeArea = h("div", { class: "stack" }, h("p", { class: "muted" }, "Loading…"));
+  const drawCodes = () =>
+    codeList(id, archived, drawCodes).then((items) => codeArea.replaceChildren(...items), (error) => codeArea.replaceChildren(errorLine(error)));
+  const newCode = archived ? null : h("button", { class: "btn" }, "Generate access code");
+  newCode?.addEventListener("click", () => busy(newCode, async () => {
+    await api.post(`/teacher/classes/${id}/access-codes`, {});
+    drawCodes();
+  }));
+  drawCodes();
+
+  // Archiving ends every enrolment and open game in the class; only the owner may do it
+  const archive = owner && !archived ? h("button", { class: "btn ghost" }, "Archive class") : null;
+  archive?.addEventListener("click", () => {
+    if (!confirm(`Archive ${info.name}? Students leave the class, open games end and the codes stop working. This can't be undone.`)) return;
+    busy(archive, async () => {
+      await api.post(`/teacher/classes/${id}/archive`, {});
+      toast(`${info.name} archived`);
+      renderClass(id);
+    });
+  });
+
+  const toggle = h("input", { type: "checkbox", checked: info.leaderboard_enabled, disabled: !owner || archived });
+  toggle.addEventListener("change", () => busy(null, async () => {
+    await api.patch(`/teacher/classes/${id}`, { leaderboard_enabled: toggle.checked });
+    toast(toggle.checked ? "Leaderboard on" : "Leaderboard off");
+  }));
+
+  const today = new Date();
+  const weekAgo = new Date(today.getTime() - 7 * 24 * 60 * 60 * 1000);
+  // en-CA formats a local date as YYYY-MM-DD
+  const start = h("input", { type: "date", value: weekAgo.toLocaleDateString("en-CA") });
+  const end = h("input", { type: "date", value: today.toLocaleDateString("en-CA") });
+  const target = h("input", { type: "number", min: 1, value: 10, style: "width: 90px" });
+  const exportButton = h("button", { class: "btn" }, "Export participation CSV");
+  exportButton.addEventListener("click", () => busy(exportButton, () => downloadCsv(id, start.value, end.value, target.value)));
+
+  const analyticsArea = h("div", {}, h("p", { class: "muted" }, "Loading…"));
+  const studentsArea = h("div", {}, h("p", { class: "muted" }, "Loading…"));
+  const boardArea = h("div", {});
+  const cluePlaysArea = h("div", {});
+  const names = locationNames();
+
+  const showCluePlays = h("button", { class: "btn ghost" }, "Show clue plays");
+  showCluePlays.addEventListener("click", () => busy(showCluePlays, async () => {
+    const query = new URLSearchParams({ start_date: start.value, end_date: end.value, page_size: 100 });
+    const [page, rooms] = await Promise.all([api.get(`/teacher/classes/${id}/clue-plays?${query}`), names]);
+    cluePlaysArea.replaceChildren(cluePlaysView(page, rooms));
+  }));
+
+  const drawStudents = () =>
+    api.get(`/teacher/classes/${id}/students`).then(
+      (s) => studentsArea.replaceChildren(studentsView(s, owner && !archived ? { classId: id, redraw: drawStudents } : null)),
+      (error) => studentsArea.replaceChildren(errorLine(error)),
+    );
+
+  mount(
+    h("p", {}, h("a", { href: "#/teach/classes" }, "← My classes")),
+    h("h1", {}, info.name),
+    h("div", { class: "row", style: "justify-content: space-between" },
+      h("p", { class: "muted" }, `${LANGUAGES[info.target_language]} · ${info.semester} · ${info.staff_role}`),
+      archived ? h("span", { class: "pill warn" }, `Archived ${formatDate(info.archived_at)}`) : archive,
+    ),
+    h("div", { class: "grid2" },
+      h("div", { class: "card stack" }, h("h2", {}, "Access codes"), newCode, codeArea),
+      h("div", { class: "card stack" },
+        h("h2", {}, "Settings"),
+        h("label", { class: "row" }, toggle, "Class leaderboard"),
+        h("h2", { style: "margin-top: 8px" }, "Participation export"),
+        h("div", { class: "row" }, h("label", {}, "From", start), h("label", {}, "To", end), h("label", {}, "Target locations", target)),
+        exportButton,
+      ),
+    ),
+    h("div", { class: "card" }, h("h2", {}, "Class analytics"), analyticsArea),
+    h("div", { class: "card" }, h("h2", {}, "Students"), studentsArea),
+    h("div", { class: "card stack" },
+      h("h2", {}, "Clue plays"),
+      h("p", { class: "muted" }, "How often each student played each clue, for the dates above"),
+      showCluePlays,
+      cluePlaysArea,
+    ),
+    h("div", {}, h("h2", {}, "Leaderboard"), boardArea),
+  );
+
+  Promise.all([api.get(`/teacher/classes/${id}/analytics`), names]).then(
+    ([a, rooms]) => analyticsArea.replaceChildren(analyticsView(a, rooms)),
+    (error) => analyticsArea.replaceChildren(errorLine(error)),
+  );
+  drawStudents();
+  api.get(`/classes/${id}/leaderboard?page_size=50`).then((b) => boardArea.replaceChildren(leaderboardTable(b.items)), (error) => boardArea.replaceChildren(errorLine(error)));
+}
+
+function errorLine(error) {
+  return h("p", { class: "muted" }, error.message || "Couldn't load this");
+}
+
+function seconds(value) {
+  if (value === null || value === undefined) return "—";
+  return value < 60 ? `${Math.round(value)} s` : `${Math.round(value / 60)} min`;
+}
+
+// Analytics and clue plays name locations by id only; staff may read the locations, so each row
+// shows its room. Falls back to the id if that fails.
+async function locationNames() {
+  try {
+    const locations = await api.get("/content/locations");
+    return new Map(locations.map((l) => [l.id, l.room_number || l.name]));
+  } catch {
+    return new Map();
+  }
+}
+
+function plays(value) {
+  return value === null || value === undefined ? "—" : value;
+}
+
+function analyticsView(a, names) {
+  const t = a.class_stats;
+  return h("div", { class: "stack" },
+    h("div", { class: "grid2" },
+      h("div", { class: "stat" }, h("span", { class: "muted" }, "Locations finished"), h("b", {}, t.finished)),
+      h("div", { class: "stat" }, h("span", { class: "muted" }, "Success rate"), h("b", {}, t.finished ? percent(t.success_rate) : "—")),
+      h("div", { class: "stat" }, h("span", { class: "muted" }, "Photo attempts"), h("b", {}, t.photo_attempts)),
+      h("div", { class: "stat" }, h("span", { class: "muted" }, "Average time"), h("b", {}, seconds(t.average_time_seconds))),
+      h("div", { class: "stat" }, h("span", { class: "muted" }, "Average clue plays"), h("b", {}, plays(t.average_clue_plays))),
+    ),
+    h("div", { class: "table-wrap" },
+      h("table", {},
+        h("thead", {}, h("tr", {}, ["Location", "Finished", "Completed", "Failed", "Success", "Photos", "Avg time", "Avg clue plays", "GPS overrides", "Flagged"].map((c) => h("th", {}, c)))),
+        h("tbody", {},
+          a.locations.map((l) =>
+            h("tr", {}, [names.get(l.location_id) || l.location_id, l.finished, l.completed, l.failed, l.finished ? percent(l.success_rate) : "—", l.photo_attempts, seconds(l.average_time_seconds), plays(l.average_clue_plays), l.gps_overrides, l.flagged_results].map((v) => h("td", {}, v))),
+          ),
+        ),
+      ),
+      !a.locations.length && h("p", { class: "muted" }, "No locations finished yet (completed or failed). Skipped locations don't count."),
+    ),
+  );
+}
+
+const SUGGESTION = { suggest_easier: "Try an easier level", suggest_harder: "Try a harder level" };
+
+// `manage` (owner of an active class only) adds Remove and Restore to each row
+function studentsView(students, manage) {
+  if (!students.length) return h("p", { class: "muted" }, "No students yet");
+  const columns = ["Student", "Points", "Sessions", "Completed", "Failed", "Success", "Clue plays", "Streak", "Last played", "Difficulty hints", "Flags"];
+  return h("div", { class: "table-wrap" },
+    h("table", {},
+      h("thead", {}, h("tr", {}, [...columns, ...(manage ? [""] : [])].map((c) => h("th", {}, c)))),
+      h("tbody", {},
+        students.map((s) =>
+          h("tr", {},
+            h("td", {}, s.username, s.is_active_enrollment ? "" : h("span", { class: "pill warn", style: "margin-left: 6px" }, "left")),
+            h("td", {}, s.classroom_points),
+            h("td", {}, s.sessions),
+            h("td", {}, s.completed_locations),
+            h("td", {}, s.failed_locations),
+            h("td", {}, s.completed_locations + s.failed_locations ? percent(s.success_rate) : "—"),
+            h("td", {}, s.total_clue_plays),
+            h("td", {}, `${s.streak_days} d`),
+            h("td", {}, formatDate(s.last_activity_at)),
+            h("td", {}, s.difficulty_hints.filter((d) => d.suggestion).map((d) => h("div", {}, `${DIFFICULTIES[d.difficulty]}: ${SUGGESTION[d.suggestion] || d.suggestion}`))),
+            h("td", {}, s.flags.map((f) => h("span", { class: "pill bad" }, f))),
+            manage && h("td", {}, studentAction(s, manage)),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+// An active student can be removed; one who isn't can be restored if a teacher removed them
+// (a student who left on their own gets 404, shown as the error)
+function studentAction(student, { classId, redraw }) {
+  const removing = student.is_active_enrollment;
+  const button = h("button", { class: "btn ghost small" }, removing ? "Remove" : "Restore");
+  button.addEventListener("click", () => {
+    if (removing && !confirm(`Remove ${student.username} from the class? Their open game in it ends.`)) return;
+    busy(button, async () => {
+      const path = `/teacher/classes/${classId}/students/${student.student_id}`;
+      await (removing ? api.del(path) : api.post(`${path}/restore`, {}));
+      toast(removing ? `${student.username} removed` : `${student.username} restored`);
+      redraw();
+    });
+  });
+  return button;
+}
+
+function cluePlaysView(page, names) {
+  if (!page.items.length) return h("p", { class: "muted" }, "No clue plays in these dates");
+  return h("div", { class: "table-wrap" },
+    h("table", {},
+      h("thead", {}, h("tr", {}, ["Student", "Game started", "Location", "Plays", "Result"].map((c) => h("th", {}, c)))),
+      h("tbody", {},
+        page.items.map((p) =>
+          h("tr", {}, [p.username, formatDate(p.game_started_at), names.get(p.location_id) || p.location_id, p.clue_plays, p.skip_reason ? `${p.result} (${p.skip_reason})` : p.result].map((v) => h("td", {}, v))),
+        ),
+      ),
+    ),
+    page.has_next_page && h("p", { class: "muted" }, `Showing the first ${page.items.length} of ${page.total}`),
+  );
+}
+
+async function downloadCsv(id, startDate, endDate, targetLocations) {
+  const query = new URLSearchParams({ start_date: startDate, end_date: endDate, target_locations: targetLocations });
+  const response = await api.download(`/teacher/classes/${id}/participation.csv?${query}`);
+  const blob = await response.blob();
+  const name = /filename="?([^";]+)"?/.exec(response.headers.get("Content-Disposition") || "")?.[1] || "participation.csv";
+  const link = h("a", { href: URL.createObjectURL(blob), download: name });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(link.href);
+}
