@@ -31,14 +31,14 @@ function small(label, action) {
 // ---- /admin/users: find any account, then fix its email, send a reset link, export or delete it
 
 export function renderAdminUsers() {
-  const q = h("input", { type: "search", placeholder: "Email or username contains…" });
+  const q = h("input", { type: "search", placeholder: "Email or username contains… (empty: everyone)" });
   const search = h("button", { class: "btn", type: "submit" }, "Search");
   const list = h("div", {});
   const detail = h("div", {});
   const draw = () =>
     busy(search, async () => {
-      const query = new URLSearchParams({ page_size: 100 });
-      if (q.value.trim()) query.set("q", q.value.trim());
+      // q is required and matches addresses too, so "@" lists every account
+      const query = new URLSearchParams({ q: q.value.trim() || "@", page_size: 100 });
       const page = await api.get(`/admin/users?${query}`);
       list.replaceChildren(usersTable(page, draw, detail));
     });
@@ -159,7 +159,8 @@ export async function renderAdminStaff() {
   const content = h("input", { type: "checkbox" });
   const create = h("button", { class: "btn", type: "submit" }, "Create teacher");
   const list = h("div", {});
-  const draw = async () => list.replaceChildren(staffTable(await api.get("/admin/staff?page_size=100"), draw));
+  const detail = h("div", {});
+  const draw = async () => list.replaceChildren(staffTable(await api.get("/admin/staff?page_size=100"), draw, detail));
   mount(
     subnav("/admin/staff"),
     h("h1", {}, "Staff"),
@@ -189,23 +190,33 @@ export async function renderAdminStaff() {
         h("p", { class: "muted" }, "A new teacher gets an email with a link to set their password (valid 3 days) and can't sign in before that. Deactivating signs a teacher out everywhere and keeps their classes."),
       ),
     ),
+    detail,
     h("div", { class: "card" }, list),
   );
   await draw();
 }
 
-function staffTable(page, redraw) {
+// Each teacher: content rights on or off, their classes (with a transfer), deactivate or reactivate
+function staffTable(page, redraw, detail) {
   const rows = page.items.map((s) => {
     const action = s.role !== "staff"
       ? h("span", { class: "muted" }, "—")
-      : small(s.is_active ? "Deactivate" : "Reactivate", (b) => {
-          if (s.is_active && !confirm(`Deactivate ${s.username}? They are signed out everywhere and can't sign in.`)) return;
-          busy(b, async () => {
-            await api.post(`/admin/users/${s.id}/${s.is_active ? "deactivate" : "reactivate"}`, {});
-            toast(`${s.username} ${s.is_active ? "deactivated" : "reactivated"}`);
+      : h("div", { class: "row" },
+          small(s.can_manage_content ? "Remove content rights" : "Give content rights", (b) => busy(b, async () => {
+            await api.patch(`/admin/users/${s.id}`, { can_manage_content: !s.can_manage_content });
+            toast(`Content rights ${s.can_manage_content ? "removed from" : "given to"} ${s.username}`);
             await redraw();
-          });
-        });
+          })),
+          small("Classes", (b) => busy(b, async () => detail.replaceChildren(await classesCard(s, redraw)))),
+          small(s.is_active ? "Deactivate" : "Reactivate", (b) => {
+            if (s.is_active && !confirm(`Deactivate ${s.username}? They are signed out everywhere and can't sign in.`)) return;
+            busy(b, async () => {
+              await api.post(`/admin/users/${s.id}/${s.is_active ? "deactivate" : "reactivate"}`, {});
+              toast(`${s.username} ${s.is_active ? "deactivated" : "reactivated"}`);
+              await redraw();
+            });
+          }),
+        );
     return h("tr", {},
       h("td", {}, h("b", {}, s.username)),
       h("td", {}, s.email),
