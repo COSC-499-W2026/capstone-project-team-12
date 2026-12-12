@@ -468,7 +468,7 @@ export function challengesCard(daily) {
     h("h2", {}, "Today's challenges"),
     h("div", { class: "stack" },
       daily.challenges.map((c) =>
-        h("div", {},
+        h("div", { class: "challenge" },
           h("div", { class: "row", style: "justify-content: space-between" },
             h("span", {}, challengeLabel(c.description_key), h("span", { class: "muted" }, ` +${c.reward_points}`)),
             h("span", { class: c.completed ? "pill ok" : "pill" }, c.completed ? "Done" : `${c.progress_current}/${c.progress_required}`),
@@ -513,7 +513,7 @@ export function badgesCard(badges, title) {
             const [name, condition] = badgeLabel(b.achievement_key);
             return h("div", { class: "row", style: "justify-content: space-between" },
               h("span", { class: "row" }, badgeIcon(b.achievement_key), h("span", { class: "pill ok" }, name)),
-              h("span", { class: "muted" }, condition || formatDate(b.unlocked_at)),
+              condition ? h("span", { class: "muted" }, condition) : h("span", { class: "badge-date" }, earnedMonth(b.unlocked_at)),
             );
           }),
         )
@@ -521,7 +521,12 @@ export function badgesCard(badges, title) {
   );
 }
 
-// Every badge for the language: earned ones lit with the date, the others dimmed with progress
+// "Dec 2026" in the browser's language: a badge shows only the month it was earned
+function earnedMonth(value) {
+  return new Date(value).toLocaleDateString(undefined, { year: "numeric", month: "short" });
+}
+
+// Every badge for the language: earned ones lit with the month, the others dimmed with progress
 function allBadgesCard(achievements) {
   const earned = achievements.filter((a) => a.unlocked).length;
   return h("div", { class: "card" },
@@ -530,7 +535,7 @@ function allBadgesCard(achievements) {
       achievements.map((a) => {
         const [name, condition] = badgeLabel(a.achievement_key);
         const detail = a.unlocked
-          ? `Earned ${formatDate(a.unlocked_at)}`
+          ? h("span", { class: "badge-date" }, earnedMonth(a.unlocked_at))
           : a.progress
             ? `${Math.min(a.progress.current, a.progress.required)} / ${a.progress.required}`
             : "Locked";
@@ -539,7 +544,7 @@ function allBadgesCard(achievements) {
         return h("div", { class: a.unlocked ? "badge" : "badge locked", tabindex: 0, onclick: toggle },
           badgeIcon(a.achievement_key),
           h("b", {}, name),
-          h("span", { class: "muted" }, detail),
+          a.unlocked ? detail : h("span", { class: "muted" }, detail),
           condition && h("span", { class: "badge-tip", role: "tooltip" }, condition),
         );
       }),
