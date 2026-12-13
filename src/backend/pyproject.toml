@@ -1,7 +1,7 @@
 [project]
 name = "hunt-api"
 version = "0.1.0"
-description = "Backend API for the Japanese Scavenger Hunt Game (COSC 499, Team 12)"
+description = "Backend API for LingoHunt (COSC 499, Team 12)"
 requires-python = ">=3.11,<3.12"
 # pinned versions live in requirements.txt
 dependencies = [

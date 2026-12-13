@@ -114,10 +114,10 @@ def test_zip_of_the_most_files_made_on_a_mac_is_not_refused(
     import_zip: Callable[[bytes], AudioImportReport],
 ) -> None:
     limit = get_settings().max_import_files
-    folder = "Japanese Scavenger Hunt/Clue recordings 2026/French (fr)/"
+    folder = "LingoHunt/Clue recordings 2026/French (fr)/"
     clues = [f"{folder}QZX{1000 + number}_2_fr.mp3" for number in range(limit)]
     # Archive Utility adds an entry for each folder and a ._ file under __MACOSX/ for each file
-    folders = ["Japanese Scavenger Hunt/", "Japanese Scavenger Hunt/Clue recordings 2026/", folder]
+    folders = ["LingoHunt/", "LingoHunt/Clue recordings 2026/", folder]
     resource_forks = [f"__MACOSX/{folder}._{name.rsplit('/', 1)[1]}" for name in clues]
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:

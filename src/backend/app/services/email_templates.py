@@ -21,7 +21,7 @@ LINK_PATHS = {
 # the dashboard that lists the user's TA invitations (spec, Frontend: student area)
 INVITATIONS_PAGE = "/home"
 
-_SIGN_OFF = "\n\nIf you didn't expect this email, you can ignore it.\n\n- Japanese Scavenger Hunt\n"
+_SIGN_OFF = "\n\nIf you didn't expect this email, you can ignore it.\n\n- LingoHunt\n"
 
 
 def _lasts(kind: EmailKind) -> str:
