@@ -73,7 +73,7 @@ services:
     build: ./src/frontend/demo
     image: hunt-web:dev
     ports:
-      - "5173:80"
+      - "${WEB_PORT:-5173}:80"
     depends_on:
       api:
         condition: service_healthy
