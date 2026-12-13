@@ -46,22 +46,22 @@ Each major component has its own Level 2 DFD.
 | Component | Code package | Owner | What it does | DFD Level 2 |
 |---|---|---|---|---|
 | 1.0 Auth & Accounts | `app/accounts` | Kaedyn | Sign-up, login, refresh and logout, email verification, password reset and set-password, profile, staff accounts, account support and class transfer, teaching assistant management, sending queued emails, privacy export and anonymisation | [1.0 Manage accounts](docs/architecture/dfd_level2_manage_accounts.svg) |
-| 2.0 Game Session | `app/game` | Mia | Starts a session and draws 5 locations (a Basic game from one building), serves clues, processes GPS pings and gives closer/farther feedback, confirms arrival, pause/resume/quit/reset/shuffle, finishes locations, records clue plays, game history and summary, expires idle sessions | [2.0 Run game sessions](docs/architecture/dfd_level2_run_game_sessions.svg) |
-| 3.0 Photo Verification | `app/verification` | Eddy | Checks and re-encodes photo uploads, queues OCR (at most 2 reads at once; 503 `OCR_BUSY` if 10 are already waiting), reads the room number, applies the decision table (match, unclear, no match), records whether the photo has camera EXIF, and purges old photos (the daily `purge-media` job deletes photos after 90 days and clears stored responses 24 h after a location finishes; deleting an account deletes the student's photos). | [3.0 Verify sign photos](docs/architecture/dfd_level2_verify_sign_photos.svg) |
+| 2.0 Game Session | `app/game` | Mia | Starts a session and draws 5 locations (a Basic game from one building), serves clues, processes GPS pings and gives closer/farther feedback, confirms arrival, pause/resume/quit/reset/shuffle, finishes locations, records clue plays, game history and summary (with the streak), records audio problem reports (finds the clip that played and hands it to 5.0), expires idle sessions | [2.0 Run game sessions](docs/architecture/dfd_level2_run_game_sessions.svg) |
+| 3.0 Photo Verification | `app/verification` | Eddy | Checks and re-encodes photo uploads, queues OCR (at most 2 reads at once; 503 `OCR_BUSY` if 10 are already waiting), reads the room number, applies the decision table (match, unclear, no match), records whether the photo has camera EXIF, and purges old photos (the daily `purge-media` job deletes photos after 90 days and clears stored responses 24 h after a location finishes; deleting an account deletes the student's photos) | [3.0 Verify sign photos](docs/architecture/dfd_level2_verify_sign_photos.svg) |
 | 4.0 Class & Engagement | `app/engagement` | Fabiha | Classes, access codes, joining and leaving, archiving a class, removing or restoring a student; points, streaks, daily challenges, achievements, leaderboard, analytics and participation export | [4.0 Manage classes & engagement](docs/architecture/dfd_level2_manage_classes_engagement.svg) |
-| 5.0 Content Management | `app/content` | Eddy | Locations and entrance points, clue text and audio upload, bulk imports, coverage report; audio problem reports are planned (so far only the `audio_reports` table in D4 exists) | [5.0 Manage content](docs/architecture/dfd_level2_manage_content.svg) |
+| 5.0 Content Management | `app/content` | Eddy | Locations and entrance points, clue text and audio upload, bulk imports, coverage report, audio problem reports (saves a student's report, lists reports by clip for staff, and content managers see the notes and mark a clip's reports resolved) | [5.0 Manage content](docs/architecture/dfd_level2_manage_content.svg) |
 
 ### Data Flow Diagrams
 
 ![Level 0 (context diagram)](docs/architecture/dfd_level0_context.svg)
 
-Level 0 (context diagram): the whole system as one process (0 Run Hunt Game System), with its five external entities: Student, Teacher / TA, Admin, Content Manager (a staff account with content rights) and Email Provider. The scheduler is not an external entity: it runs inside our system as the scheduler container.
+Level 0 (context diagram): the whole system as one process (0 Run LingoHunt Game System), with its five external entities: Student, Teacher / TA, Admin, Content Manager (a staff account with content rights) and Email Provider. The scheduler is not an external entity: it runs inside our system as the scheduler container.
 
 ![Level 1 (overview)](docs/architecture/dfd_level1_overview.svg)
 
 Level 1 (overview): the five components (1.0 Manage accounts, 2.0 Run game sessions, 3.0 Verify sign photos, 4.0 Manage classes & engagement and 5.0 Manage content), the data flows between them, the data stores D1 to D8 and the scheduler container with its jobs (1.5 Send queued emails, 2.8 Expire idle sessions and 3.6 Purge old photos).
 
-Level 2: one diagram per architecture component, linked in the table above. Each one breaks its component into numbered processes (for example 2.1 Start session to 2.9 Record clue play).
+Level 2: one diagram per architecture component, linked in the table above. Each one breaks its component into numbered processes (for example 2.1 Start session to 2.10 Record audio report).
 
 ![1.0 Manage accounts](docs/architecture/dfd_level2_manage_accounts.svg)
 
@@ -75,7 +75,7 @@ Level 2: one diagram per architecture component, linked in the table above. Each
 
 How to read the Level 1 and Level 2 diagrams:
 - Data stores use the same numbers in every diagram: D1 Users & Auth, D2 Email Outbox, D3 Classes & TAs, D4 Content, D5 Game Sessions, D6 Photo Attempts, D7 Points & Engagement and D8 Media Storage. A store marked with `*` is drawn again on the same diagram.
-- Level 1 does not draw 1.8 Export user data and 1.9 Anonymise account, which read or clear D2, D3 and D5 to D8; see the Level 2 diagram.
+- Level 1 does not draw 1.8 Export user data and 1.9 Anonymise account, which read or clear D2, D3 and D5 to D8, or 4.0 reading drawable locations from D4 for the Campus Master badge; see the Level 2 diagrams.
 - Dashed circles labelled "Other DFD" show data that goes to or comes from another component. For example, 2.0 sends each location result to 4.0, which sends back the updated points, streak and badges.
 
 ## Running Locally
