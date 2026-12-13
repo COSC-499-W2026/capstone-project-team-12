@@ -1,26 +1,43 @@
-# M1 deliverable demo page
+# LingoHunt: M1 deliverable demo page
 
-A single web page for the final milestone video, built only on the real backend API. It shows a student's game, the teacher screens, the content manager pages and the admin pages, with a placeholder style; the real frontend (React, Milestone 2) comes later. This branch (`demo/m1-deliverable`, `demo/presentation` merged onto today's `main`) is never merged into `main`.
+A single web page for the final milestone video, built only on the real backend API. It shows a student's game, the teacher screens, the content manager pages and the admin pages, with a placeholder style; the real frontend (React, Milestone 2) comes later. This branch (`demo/m1-deliverable`) is `main` plus this page and the demo data, and is never merged into `main`.
 
 The recording plan, the traceability columns and the submission checklist are in [PLAN.md](PLAN.md).
 
 ## Quick start
 
-You need Docker Desktop (Mac or Windows); `cloudflared` only to play on a phone. From the repo root:
+You need Docker Desktop (Mac or Windows; on Windows it needs the WSL 2 backend, its default); `cloudflared` only to play on a phone. From the repo root:
+
+macOS or Linux:
 
 ```
-git fetch origin && git switch demo/m1-deliverable
+git fetch origin
+git switch demo/m1-deliverable
 cp -n .env.example .env
 docker compose down -v
 docker compose up -d --build
 docker compose logs -f demo-games
 ```
 
+Windows PowerShell:
+
+```
+git fetch origin
+git switch demo/m1-deliverable
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+docker compose down -v
+docker compose up -d --build
+docker compose logs -f demo-games
+```
+
+Windows Command Prompt: the same, with `if not exist .env copy .env.example .env` as the third line.
+
 Then open http://localhost:5173 and log in with an account from "Demo data".
 
-- **Already have a `.env`?** `cp -n` leaves it as it is, so add the line `LOAD_DEMO_DATA=true` to it yourself. Without it everything starts but no demo data is loaded, and nothing says so.
+- **Already have a `.env`?** The third line leaves it as it is, so add the line `LOAD_DEMO_DATA=true` to it yourself. Without it everything starts but no demo data is loaded, and nothing says so.
 - **`docker compose down -v` deletes your local database** (and the uploaded media). Do it once on this branch: a database migrated on another branch makes the API fail with `Can't locate revision`.
 - **Wait for `demo-games`.** The API is up after about 30 s, but `demo-games` then plays the ten classmates' games, and every photo goes through OCR: about 7 minutes on an M-series MacBook Air, likely longer on a slower machine. If you follow the log while it finishes, it ends with `demo-games-1 exited with code 0`; once it has finished, `docker compose logs` no longer prints that line, so check `docker compose ps -a demo-games`, which shows `Exited (0)`. Press Ctrl+C to stop following the log. You can log in meanwhile, but the class's leaderboard, analytics and audio reports fill up only as the games finish.
+- **A port is already in use?** Set another one in `.env` and run `docker compose up -d` again: `WEB_PORT` for this page (then also `APP_BASE_URL`, so email links open it), and `API_PORT`, `MAILPIT_UI_PORT`, `DB_PORT` or `MAILPIT_SMTP_PORT` for the others. The addresses below then use your port.
 
 ## What runs
 
@@ -33,7 +50,7 @@ Then open http://localhost:5173 and log in with an account from "Demo data".
 | `mailpit` | Catches every email (verification, reset, set-password, TA invitations) | http://localhost:8025 |
 | `db` | PostgreSQL 16 | |
 
-Rebuild whenever the backend or the page changed: `docker compose up -d --build`. `curl http://localhost:8000/health` should return `{"status":"ok"}`.
+Rebuild whenever the backend or the page changed: `docker compose up -d --build`. http://localhost:8000/health should show `{"status":"ok"}`.
 
 **On a phone**, use HTTPS: browsers only allow location and camera on secure pages. With the containers up:
 
@@ -95,7 +112,7 @@ With `LOAD_DEMO_DATA=true` in `.env`, the API loads it when it starts (`src/back
 ## Troubleshooting
 
 - **`Can't locate revision identified by ...` in `docker compose logs api`**: the database was migrated by another branch. Start clean with `docker compose down -v` and `docker compose up -d --build`.
-- **`port is already allocated` for 5173**: something else (an old Vite) uses the port; stop it and run `docker compose up -d` again.
+- **`port is already allocated`**: another program uses that port (for 5173 often an old Vite, for 5432 a local Postgres). Stop it, or move ours as in "A port is already in use?" above.
 - **The page shows "Bad Gateway"**: the API isn't up yet or failed; check `docker compose ps` and `docker compose logs api`.
 - **No location or camera prompt on the phone**: use the HTTPS tunnel address, and check the phone's settings (iPhone: Location Services for Safari Websites, Safari camera access).
 - **"Not enough playable locations"** when starting or shuffling: see "Shuffle" above, or check the coverage page.
