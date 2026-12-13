@@ -119,7 +119,7 @@ Two steps: first the five demo clips (screen recordings of the page), then the v
 
 For each clip:
 
-1. A clean start: `docker compose down -v`, `docker compose up -d --build`, and wait until `docker compose ps -a demo-games` shows `Exited (0)` (about 7 minutes: every classmate's photo goes through OCR). Start this at least 10 minutes before recording.
+1. A clean start: `docker compose down -v`, `docker compose up -d --build`, and wait until `docker compose ps -a demo-games` shows `Exited (0)` (about 9 minutes: every classmate's photo goes through OCR). Start this at least 12 minutes before recording.
 2. For the phone, start the tunnel and allow location and camera once.
 3. `student@demo.co` must be in no Japanese class, and `ta@demo.co` must have no answered invitation: after a rehearsal, start clean again (step 1).
 4. Take one photo before recording: the first OCR read after the API starts takes about 15 s.
