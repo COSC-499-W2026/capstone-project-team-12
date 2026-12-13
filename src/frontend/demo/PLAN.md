@@ -127,7 +127,7 @@ For each clip:
 
 ## 6. Submission checklist
 
-- [ ] `lingohunt-m1.tar.gz` is made from the final commit (README, "Making the image file").
+- [ ] `lingohunt-m1.tar.gz` is made from the final commit ("Making the image file" below).
 - [ ] On one Mac and one Windows machine with none of our images, the README's "Run from the image file" works, and `docker compose up -d` builds and pulls nothing (#17).
 - [ ] The image file is uploaded where the TA can download it, and its link is in the submission.
 - [ ] Every step recorded in the video is in the traceability matrix with its PRs and tests (B9, owner Eddy).
@@ -135,6 +135,22 @@ For each clip:
 - [ ] The video is at most 10 minutes and shows only steps from section 3.
 - [ ] Receipts say the frontend is a demo, not merged into `main`.
 - [ ] Rubric checked item by item and submitted before the deadline (#38).
+
+### Making the image file
+
+Build both platforms on a Mac with Apple Silicon (Docker Desktop with the containerd image store, its default for new installs), from the repo root on an up-to-date `demo/m1-deliverable`:
+
+```
+docker buildx build --platform linux/amd64,linux/arm64 -t hunt-api:dev --load src/backend
+docker buildx build --platform linux/amd64,linux/arm64 -t hunt-web:dev --load src/frontend/demo
+docker pull --platform linux/amd64 postgres:16
+docker pull --platform linux/arm64 postgres:16
+docker pull --platform linux/amd64 axllent/mailpit:v1.35.0
+docker pull --platform linux/arm64 axllent/mailpit:v1.35.0
+docker save --platform linux/amd64 --platform linux/arm64 hunt-api:dev hunt-web:dev postgres:16 axllent/mailpit:v1.35.0 | gzip > lingohunt-m1.tar.gz
+```
+
+The amd64 build runs under emulation, so it takes longer. `--platform` on `docker save` keeps out the other platforms PostgreSQL and Mailpit list but we never pulled. `docker save` and `gzip` print nothing while they run; the file grows until the prompt comes back. Before submitting, check the file on one Mac and one Windows machine with "Run from the image file": remove the images first (`docker compose down -v --rmi all`), and `docker compose up -d` must not build or pull anything.
 
 ## 7. Who does what
 

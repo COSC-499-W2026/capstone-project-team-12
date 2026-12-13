@@ -142,22 +142,6 @@ With `LOAD_DEMO_DATA=true` in `.env`, the API loads it when it starts (`src/back
 | `Dockerfile`, `nginx.conf` | The `web` image: the page and the `/api/` proxy | Mia |
 | `vite.config.mjs` | Optional dev server (port 5174) with the same proxy | Mia |
 
-## Making the image file (team)
-
-Build both platforms on a Mac with Apple Silicon (Docker Desktop with the containerd image store, its default for new installs), from the repo root on an up-to-date `demo/m1-deliverable`:
-
-```
-docker buildx build --platform linux/amd64,linux/arm64 -t hunt-api:dev --load src/backend
-docker buildx build --platform linux/amd64,linux/arm64 -t hunt-web:dev --load src/frontend/demo
-docker pull --platform linux/amd64 postgres:16
-docker pull --platform linux/arm64 postgres:16
-docker pull --platform linux/amd64 axllent/mailpit:v1.35.0
-docker pull --platform linux/arm64 axllent/mailpit:v1.35.0
-docker save --platform linux/amd64 --platform linux/arm64 hunt-api:dev hunt-web:dev postgres:16 axllent/mailpit:v1.35.0 | gzip > lingohunt-m1.tar.gz
-```
-
-The amd64 build runs under emulation, so it takes longer. `--platform` on `docker save` keeps out the other platforms PostgreSQL and Mailpit list but we never pulled. `docker save` and `gzip` print nothing while they run; the file grows until the prompt comes back. Before submitting, check the file on one Mac and one Windows machine with "Run from the image file": remove the images first (`docker compose down -v --rmi all`), and `docker compose up -d` must not build or pull anything.
-
 ## Troubleshooting
 
 - **`Can't locate revision identified by ...` in `docker compose logs api`**: the database was migrated by another branch. Start clean with `docker compose down -v` and `docker compose up -d --build`.
