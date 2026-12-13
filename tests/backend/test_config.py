@@ -190,7 +190,7 @@ def test_unsafe_email_settings(
     monkeypatch: pytest.MonkeyPatch, variable: str, value: str, message: str
 ) -> None:
     monkeypatch.setenv("APP_ENV", "production")
-    monkeypatch.setenv("APP_BASE_URL", "https://hunt.example.ca")
+    monkeypatch.setenv("APP_BASE_URL", "https://lingohunt.example.ca")
     monkeypatch.setenv("MAIL_FROM", "LingoHunt <no-reply@lingohunt.example.ca>")
     monkeypatch.setenv("ACCESS_TOKEN_SECRET_KEY", "a-valid-secret-key-123")
     assert Settings(_env_file=None).app_env == "production"  # fine until one value is unsafe
@@ -213,7 +213,7 @@ def test_refresh_cookie_secure(
 ) -> None:
     monkeypatch.setenv("APP_ENV", app_env)
     monkeypatch.setenv("ACCESS_TOKEN_SECRET_KEY", "a-valid-secret-key-123")
-    monkeypatch.setenv("APP_BASE_URL", "https://hunt.example.ca")
+    monkeypatch.setenv("APP_BASE_URL", "https://lingohunt.example.ca")
     monkeypatch.setenv("MAIL_FROM", "LingoHunt <no-reply@lingohunt.example.ca>")
     if cookie_secure is None:
         monkeypatch.delenv("COOKIE_SECURE", raising=False)
@@ -243,7 +243,7 @@ def test_unsafe_token_settings(
 ) -> None:
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("ACCESS_TOKEN_SECRET_KEY", "a-valid-secret-key-123")
-    monkeypatch.setenv("APP_BASE_URL", "https://hunt.example.ca")
+    monkeypatch.setenv("APP_BASE_URL", "https://lingohunt.example.ca")
     monkeypatch.setenv("MAIL_FROM", "LingoHunt <no-reply@lingohunt.example.ca>")
     assert Settings(_env_file=None).app_env == "production"  # fine until one value is unsafe
     monkeypatch.setenv(variable, value)

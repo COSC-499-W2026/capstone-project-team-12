@@ -28,7 +28,7 @@ from app.services.email_sender import (
 from app.services.email_templates import LINK_PATHS, render
 from app.services.smtp_mailer import SmtpMailer
 
-BASE = "https://hunt.example.ca/"
+BASE = "https://lingohunt.example.ca/"
 
 
 def settings(**fields: Any) -> Settings:
@@ -50,7 +50,7 @@ LASTS = {
 @pytest.mark.parametrize("kind", list(LINK_PATHS))
 def test_link_emails_point_at_their_page_with_the_token(kind: EmailKind) -> None:
     email = render(mail(kind), BASE)
-    assert f"https://hunt.example.ca{LINK_PATHS[kind]}?token=tok-en_1\n" in email.body
+    assert f"https://lingohunt.example.ca{LINK_PATHS[kind]}?token=tok-en_1\n" in email.body
     assert "tok-en_1" not in email.subject
     assert LASTS[kind] in email.body
 
@@ -65,7 +65,7 @@ def test_link_emails_need_a_token_and_other_kinds_have_no_template_yet() -> None
 def test_ta_invitation_names_the_class_and_sends_the_invitee_to_the_dashboard() -> None:
     email = render(mail(EmailKind.TA_INVITATION, token=None, class_name="JAPN 101"), BASE)
     assert "JAPN 101" in email.body
-    assert "Open https://hunt.example.ca/home to accept or decline" in email.body
+    assert "Open https://lingohunt.example.ca/home to accept or decline" in email.body
     assert "expires in 7 days" in email.body
 
 
