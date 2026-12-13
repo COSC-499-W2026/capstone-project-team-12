@@ -1,5 +1,9 @@
 # LingoHunt (Team 12)
 
+## Milestone 1 submission
+
+The Docker image and the video for Milestone 1 are built from the [`demo/m1-deliverable`](https://github.com/COSC-499-W2026/capstone-project-team-12/tree/demo/m1-deliverable) branch, which adds a demo web page and demo data to this backend. To run it, follow [that branch's demo README](https://github.com/COSC-499-W2026/capstone-project-team-12/blob/demo/m1-deliverable/src/frontend/demo/README.md).
+
 ## Project Structure
 
 ```
@@ -76,12 +80,16 @@ How to read the Level 1 and Level 2 diagrams:
 
 ## Running Locally
 
-Requirements: Docker Desktop (Mac or Windows) or Docker Engine (Linux).
+Requirements: Docker Desktop (Mac or Windows) or Docker Engine (Linux). On Windows, Docker Desktop needs the WSL 2 backend (its default).
+
+macOS, Linux or Windows PowerShell:
 
 ```bash
 cp .env.example .env
 docker compose up --build
 ```
+
+Windows Command Prompt: `copy .env.example .env`, then `docker compose up --build`.
 
 | Service | URL | Purpose |
 |---|---|---|
@@ -90,13 +98,15 @@ docker compose up --build
 | mailpit | http://localhost:8025 | Catches emails sent in development |
 | scheduler | (no port) | Runs scheduled jobs with supercronic |
 
+If `docker compose up` says a port is already allocated (for example, Postgres already runs on the computer), set another one in `.env` (`DB_PORT`, `API_PORT`, `MAILPIT_UI_PORT`, `MAILPIT_SMTP_PORT`) and run it again. The URLs above then use that port.
+
 Database migrations run automatically when the api container starts. To create the first admin account, run `docker compose exec api python -m app.cli create-admin --email admin@example.com --username admin` (it asks for the password twice).
 
 ### Behind a reverse proxy
 
 Uvicorn takes the client IP from `X-Forwarded-For` only when the request comes from an address in `FORWARDED_ALLOW_IPS` (default `127.0.0.1`). Logins, sign-ups and requests without a token are rate limited per IP, so behind nginx:
 
-- don't publish port 8000 to the outside. `docker-compose.yml` publishes `8000:8000` for local development; behind nginx, bind it to `127.0.0.1:8000:8000`, or use `expose` if nginx runs in the same compose network. A client that reaches 8000 directly could otherwise send a fake `X-Forwarded-For` and get a fresh limit;
+- don't publish port 8000 to the outside. `docker-compose.yml` publishes `${API_PORT:-8000}:8000` for local development; behind nginx, bind it to `127.0.0.1:${API_PORT:-8000}:8000`, or use `expose` if nginx runs in the same compose network. A client that reaches 8000 directly could otherwise send a fake `X-Forwarded-For` and get a fresh limit;
 - set `FORWARDED_ALLOW_IPS` in `.env` to the one address nginx connects from, never a whole subnet or `*`:
   - nginx in the same compose network: that container's address. Give it a fixed one (`ipv4_address`), since container addresses can change on restart;
   - nginx on the host: the compose network's gateway, not `127.0.0.1`. Find it with `docker network inspect <project>_default --format '{{(index .IPAM.Config 0).Gateway}}'`. Docker picks this subnet itself, so it differs between machines;
@@ -134,6 +144,8 @@ docker compose up -d db mailpit
 alembic upgrade head
 uvicorn app.main:app --reload        # http://localhost:8000/docs
 ```
+
+These commands don't read the root `.env`. If you changed `DB_PORT` there, first set `DATABASE_URL=postgresql+psycopg://hunt:hunt@localhost:5433/hunt` (with your `DB_PORT`) in the same shell, and `SMTP_PORT` if you changed `MAILPIT_SMTP_PORT`. This applies to `pytest` too.
 
 On Windows, use these steps to create and activate the venv. The other commands are the same, and paths like `../../tests/backend` work with forward slashes on Windows too.
 
