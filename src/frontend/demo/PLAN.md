@@ -4,7 +4,7 @@ This replaces the presentation plan (`git show origin/demo/presentation:src/fron
 
 ## 1. Rules from the milestone
 
-- **One command to run.** `docker compose up -d --build` starts the API, the database, the jobs, Mailpit and the page (nginx at http://localhost:5173). No Node.js needed. It must work from a clean clone on one Mac (arm64) and one Windows machine (amd64): every image we use is built for both.
+- **One image file, one command to run.** We submit `lingohunt-m1.tar.gz`, one file with every image (API, page, PostgreSQL, Mailpit) built for both arm64 (Apple Silicon Macs) and amd64 (Windows). The TA loads it with `docker load` and starts everything with `docker compose up -d` (README, "Run from the image file"); no Node.js and no build needed. It must run on one Mac and one Windows machine.
 - **The video shows only what `main` does.** The page calls the real API; nothing is faked. The demo data loader (`src/backend/app/demo_data.py`) and the page live on this branch only.
 - **Every feature in the video is a row of the traceability matrix** (receipts B9, `logs/milestone-1-receipts.md` on the `weekly-logs` branch), with its requirement, the PR on `main` and its test. The table in section 3 gives the requirement and the PRs for each step, so the matrix can copy them.
 - **Receipts are backend only.** The page is a demo and isn't merged into `main`, so it has no frontend receipts.
@@ -12,7 +12,7 @@ This replaces the presentation plan (`git show origin/demo/presentation:src/fron
 
 ## 2. Setup
 
-- Start with the README's "Quick start". Everything below loads on its own.
+- Start with the README's "Build from source" (or "Run from the image file"). Everything below loads on its own.
 - Accounts (password `Demo1234`): `teacher@demo.co` (owner of the class, with content rights), `ta@demo.co` (a student in no class, invited as TA live: TAs are usually students), `admin@demo.co`, `student@demo.co` (in no class, joins live) and the classmates `s1@demo.co` to `s10@demo.co`.
 - Content: Basic has 11 locations (SCI 125-129, SCI 133-136, SCI 142, LIB 312); Basic draws from one building, so a game gets five of the ten in Science and shuffle has spares. Advancing and Challenging have five each (SCI 125, 129, 133, 136, LIB 312). COM 312 and COM 316 have no recordings, so the coverage report shows them as not playable. Recordings: VOICEVOX:春日部つむぎ.
 - Class "JAPN 101 Demo": the ten classmates have each played one game (eight Basic, one Advancing, one Challenging), and three reported an audio problem.
@@ -127,7 +127,9 @@ For each clip:
 
 ## 6. Submission checklist
 
-- [ ] A clean clone runs with the README's Quick start on one Mac and one Windows machine (#17).
+- [ ] `lingohunt-m1.tar.gz` is made from the final commit (README, "Making the image file").
+- [ ] On one Mac and one Windows machine with none of our images, the README's "Run from the image file" works, and `docker compose up -d` builds and pulls nothing (#17).
+- [ ] The image file is uploaded where the TA can download it, and its link is in the submission.
 - [ ] Every step recorded in the video is in the traceability matrix with its PRs and tests (B9, owner Eddy).
 - [ ] The clips (A to E) are recorded and placed in the deck before the Zoom recording (Sunday Dec 13, 6 pm, tentative).
 - [ ] The video is at most 10 minutes and shows only steps from section 3.

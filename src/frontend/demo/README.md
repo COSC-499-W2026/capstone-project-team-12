@@ -4,9 +4,35 @@ A single web page for the final milestone video, built only on the real backend 
 
 The recording plan, the traceability columns and the submission checklist are in [PLAN.md](PLAN.md).
 
-## Quick start
+## Run from the image file (TA)
 
-You need Docker Desktop (Mac or Windows; on Windows it needs the WSL 2 backend, its default); `cloudflared` only to play on a phone. From the repo root:
+The submitted image is one file, `lingohunt-m1.tar.gz`, with every image the demo uses (API, page, PostgreSQL, Mailpit) for both Apple Silicon Macs (arm64) and Windows or Intel computers (amd64). Docker picks the one for your computer.
+
+You need Docker Desktop (on Windows with the WSL 2 backend, its default) and this branch, which holds `docker-compose.yml` and `.env.example`. Clone it (or download it as a ZIP from GitHub and open a terminal in its folder):
+
+```
+git clone -b demo/m1-deliverable https://github.com/COSC-499-W2026/capstone-project-team-12.git
+cd capstone-project-team-12
+```
+
+1. Load the images (the path is wherever you saved the file):
+
+   ```
+   docker load -i lingohunt-m1.tar.gz
+   ```
+
+2. Create `.env`: `cp .env.example .env` on macOS or in Windows PowerShell, `copy .env.example .env` in Command Prompt.
+3. Start everything, without `--build`, so the loaded images are used and nothing is built or downloaded:
+
+   ```
+   docker compose up -d
+   ```
+
+4. Wait for `demo-games` (see "Wait for `demo-games`" below), then open http://localhost:5173 and log in with an account from "Demo data". If a port is already in use, see "A port is already in use?" below.
+
+## Build from source (team)
+
+Use this instead of the image file after changing the code, or to build the images yourself. You need Docker Desktop (Mac or Windows; on Windows it needs the WSL 2 backend, its default); `cloudflared` only to play on a phone. From the repo root:
 
 macOS or Linux:
 
@@ -108,6 +134,22 @@ With `LOAD_DEMO_DATA=true` in `.env`, the API loads it when it starts (`src/back
 | `admin.js` | Admin screens: accounts and staff | Mia |
 | `Dockerfile`, `nginx.conf` | The `web` image: the page and the `/api/` proxy | Mia |
 | `vite.config.mjs` | Optional dev server (port 5174) with the same proxy | Mia |
+
+## Making the image file (team)
+
+Build both platforms on a Mac with Apple Silicon (Docker Desktop with the containerd image store, its default for new installs), from the repo root on an up-to-date `demo/m1-deliverable`:
+
+```
+docker buildx build --platform linux/amd64,linux/arm64 -t hunt-api:dev --load src/backend
+docker buildx build --platform linux/amd64,linux/arm64 -t hunt-web:dev --load src/frontend/demo
+docker pull --platform linux/amd64 postgres:16
+docker pull --platform linux/arm64 postgres:16
+docker pull --platform linux/amd64 axllent/mailpit:v1.35.0
+docker pull --platform linux/arm64 axllent/mailpit:v1.35.0
+docker save hunt-api:dev hunt-web:dev postgres:16 axllent/mailpit:v1.35.0 | gzip > lingohunt-m1.tar.gz
+```
+
+The amd64 build runs under emulation, so it takes longer. Before submitting, check the file on one Mac and one Windows machine with "Run from the image file": remove the images first (`docker compose down -v --rmi all`), and `docker compose up -d` must not build or pull anything.
 
 ## Troubleshooting
 
