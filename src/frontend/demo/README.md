@@ -29,6 +29,7 @@ cd capstone-project-team-12
    ```
 
 4. Wait for `demo-games` (see "Wait for `demo-games`" below), then open http://localhost:5173 and log in with an account from "Demo data". If a port is already in use, see "A port is already in use?" below.
+5. To play a game, use a phone: the game needs its location and camera, which a phone browser allows only over HTTPS. See "On a phone" below for the HTTPS address, and "Playing at home" to play away from campus.
 
 ## Build from source (team)
 
@@ -73,12 +74,12 @@ Then open http://localhost:5173 and log in with an account from "Demo data".
 | `api` | The backend on `main`; loads the demo data on start | http://localhost:8000/docs |
 | `demo-games` | Plays the classmates' games once, then exits | |
 | `scheduler` | Sends emails, expires idle games, purges old photos | |
-| `mailpit` | Catches every email (verification, reset, set-password, TA invitations) | http://localhost:8025 |
+| `mailpit` | Catches every email (verification, reset, set-password, TA invitations). The scheduler sends queued emails once a minute, so an email can take up to a minute to show up | http://localhost:8025 |
 | `db` | PostgreSQL 16 | |
 
 Rebuild whenever the backend or the page changed: `docker compose up -d --build`. http://localhost:8000/health should show `{"status":"ok"}`.
 
-**On a phone**, use HTTPS: browsers only allow location and camera on secure pages. With the containers up:
+**On a phone**, use HTTPS: browsers only allow location and camera on secure pages. Install `cloudflared` once (macOS: `brew install cloudflared`; Windows: `winget install Cloudflare.cloudflared`), then, with the containers up:
 
 ```
 cloudflared tunnel --url http://localhost:5173
@@ -146,10 +147,10 @@ docker pull --platform linux/amd64 postgres:16
 docker pull --platform linux/arm64 postgres:16
 docker pull --platform linux/amd64 axllent/mailpit:v1.35.0
 docker pull --platform linux/arm64 axllent/mailpit:v1.35.0
-docker save hunt-api:dev hunt-web:dev postgres:16 axllent/mailpit:v1.35.0 | gzip > lingohunt-m1.tar.gz
+docker save --platform linux/amd64 --platform linux/arm64 hunt-api:dev hunt-web:dev postgres:16 axllent/mailpit:v1.35.0 | gzip > lingohunt-m1.tar.gz
 ```
 
-The amd64 build runs under emulation, so it takes longer. Before submitting, check the file on one Mac and one Windows machine with "Run from the image file": remove the images first (`docker compose down -v --rmi all`), and `docker compose up -d` must not build or pull anything.
+The amd64 build runs under emulation, so it takes longer. `--platform` on `docker save` keeps out the other platforms PostgreSQL and Mailpit list but we never pulled. `docker save` and `gzip` print nothing while they run; the file grows until the prompt comes back. Before submitting, check the file on one Mac and one Windows machine with "Run from the image file": remove the images first (`docker compose down -v --rmi all`), and `docker compose up -d` must not build or pull anything.
 
 ## Troubleshooting
 
