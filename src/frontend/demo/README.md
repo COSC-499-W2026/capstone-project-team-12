@@ -29,7 +29,13 @@ cd capstone-project-team-12
    ```
 
 4. Wait for `demo-games` (see "Wait for `demo-games`" below), then open http://localhost:5173 and log in with an account from "Demo data". If a port is already in use, see "A port is already in use?" below.
-5. To play a game, use a phone: the game needs its location and camera, which a phone browser allows only over HTTPS. See "On a phone" below for the HTTPS address, and "Playing at home" to play away from campus.
+5. To play a game, use a phone: the game needs its location and camera, which a phone browser allows only over HTTPS. Install `cloudflared` once (macOS: `brew install cloudflared`; Windows: `winget install Cloudflare.cloudflared`), then, with the containers up, run:
+
+   ```
+   cloudflared tunnel --url http://localhost:5173
+   ```
+
+   Open the `https://...trycloudflare.com` address it prints on the phone (it changes on every run; the phone doesn't need to be on the same Wi-Fi). To play away from campus, see "Playing at home" below.
 
 ## Build from source (team)
 
