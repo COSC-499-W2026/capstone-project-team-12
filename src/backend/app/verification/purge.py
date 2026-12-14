@@ -1,5 +1,5 @@
 """Deleting stored sign photos (spec: File Handling, Privacy and Scheduled Jobs, "purge-media";
-DFD 3.0 process 3.7; store D6, files in D8).
+DFD 3.0 process 3.6; store D6, files in D8).
 
 Deleting a photo deletes its file from media storage and clears what was read from it: the
 photo path, the OCR text, the perceptual hash and the stored response a replay returns. The
