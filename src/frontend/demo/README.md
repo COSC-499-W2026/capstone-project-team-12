@@ -142,6 +142,11 @@ With `LOAD_DEMO_DATA=true` in `.env`, the API loads it when it starts (`src/back
 | `Dockerfile`, `nginx.conf` | The `web` image: the page and the `/api/` proxy | Mia |
 | `vite.config.mjs` | Optional dev server (port 5174) with the same proxy | Mia |
 
+## Known demo gaps
+
+- **Unplayed locations show as `skipped` after Quit or Reset.** The backend marks every location the game never reached as `skipped` with `skip_reason: session_ended` and returns that reason in `GET /games/{id}/summary`; this page shows only the status, so they look like locations the student skipped. No points are lost: after a Reset the earlier game keeps its points and is listed in Game history as `reset`.
+- **A one-day streak reads "1 days".** The page doesn't handle the singular.
+
 ## Troubleshooting
 
 - **`Can't locate revision identified by ...` in `docker compose logs api`**: the database was migrated by another branch. Start clean with `docker compose down -v` and `docker compose up -d --build`.
