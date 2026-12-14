@@ -1,6 +1,6 @@
 # Milestone 1 Receipts (Team 12)
 
-> **Frontend:** Our current frontend is a demo only and is **not merged** into `main`. There are no Frontend receipts for this milestone. All receipts below are Data Modeling and Integrity plus Backend.
+> **Frontend:** Our current frontend is a demo only and is **not merged** into `main`. There are no Frontend receipts for this milestone. All receipts below are Data Modeling and Integrity plus Backend. All receipts are checked against `main` at [#614](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/614). The demo branch (`demo/m1-deliverable`) is that `main` plus the demo page and a demo data loader (seed data and two commands that run only when `LOAD_DEMO_DATA` is true); the backend API code is the same as on `main`.
 
 ## Who writes what
 
