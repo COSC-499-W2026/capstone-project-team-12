@@ -2,11 +2,9 @@
 
 A single web page for the final milestone video, built only on the real backend API. It shows a student's game, the teacher screens, the content manager pages and the admin pages, with a placeholder style; the real frontend (React, Milestone 2) comes later. This branch (`demo/m1-deliverable`) is `main` plus this page and the demo data, and is never merged into `main`.
 
-The recording plan, the traceability columns and the submission checklist are in [PLAN.md](PLAN.md).
-
 ## Run from the image file (TA)
 
-The submitted image is one file, `lingohunt-m1.tar.gz`, with every image the demo uses (API, page, PostgreSQL, Mailpit) for both Apple Silicon Macs (arm64) and Windows or Intel computers (amd64). Docker picks the one for your computer.
+The submitted image is one file, `lingohunt-m1.tar.gz` (about 1.4 GB, [download from Google Drive](https://drive.google.com/file/d/12QjIbeIBTtfw_foB-jnZMGuwsL7H_IVE/view?usp=drive_link); Drive can't scan a file this large for viruses, so click "Download anyway"), with every image the demo uses (API, page, PostgreSQL, Mailpit) for both Apple Silicon Macs (arm64) and Windows or Intel computers (amd64). Docker picks the one for your computer.
 
 You need Docker Desktop (on Windows with the WSL 2 backend, its default) and this branch, which holds `docker-compose.yml` and `.env.example`. Clone it (or download it as a ZIP from GitHub and open a terminal in its folder):
 
