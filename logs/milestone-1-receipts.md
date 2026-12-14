@@ -47,13 +47,13 @@ Owners write their section and make it read as one voice: keep only the 2–3 st
 
 | Store | Tables / files (`src/backend/app/models/`) | Owner component |
 |---|---|---|
-| D1 Users & Auth | `users`, `refresh_tokens`, `email_tokens`, `admin_audit_log` | 1.0 accounts |
-| D2 Email Outbox | `email_outbox` | 1.0 accounts |
-| D3 Classes & TAs | `classes`, `access_codes`, `class_enrollments`, `class_staff`, `class_staff_invitations` | 4.0 engagement / 1.0 accounts |
-| D4 Content | `locations`, `clues`, `audio_assets`, `feedback_audio`, `audio_reports` | 5.0 content |
-| D5 Game Sessions | `game_sessions`, `session_locations` | 2.0 game |
-| D6 Photo Attempts | `photo_attempts` | 3.0 verification |
-| D7 Points & Engagement | `points_ledger`, `user_stats`, `user_language_stats`, `achievements`, `user_achievements`, `daily_challenges` | 4.0 engagement |
+| D1 Users & Auth | `users`, `refresh_tokens`, `email_tokens`, `admin_audit_log` | 1.0 Accounts |
+| D2 Email Outbox | `email_outbox` | 1.0 Accounts |
+| D3 Classes & TAs | `classes`, `access_codes`, `class_enrollments`, `class_staff`, `class_staff_invitations` | 4.0 Engagement / 1.0 Accounts |
+| D4 Content | `locations`, `clues`, `audio_assets`, `feedback_audio`, `audio_reports` | 5.0 Content |
+| D5 Game Sessions | `game_sessions`, `session_locations` | 2.0 Game |
+| D6 Photo Attempts | `photo_attempts` | 3.0 Verification |
+| D7 Points & Engagement | `points_ledger`, `user_stats`, `user_language_stats`, `achievements`, `user_achievements`, `daily_challenges` | 4.0 Engagement |
 | D8 Media Storage | files on the media volume: clue audio, feedback audio, sign photos | 3.0 / 5.0 |
 
 Enums for states and categories: `models/enums.py`. Migrations: `src/backend/alembic/versions/`.
@@ -90,14 +90,6 @@ This data **the sign-up body (email, username and password)** uses the input val
 
 This data **locations imported from a CSV** uses the input validation to ensure it adheres to **the same Pydantic model as a location created through the API: a room number of 3 letters and 3 or 4 digits (`sci-333` is stored as `SCI 333`), latitude −90 to 90 and longitude −180 to 180 with at least one entrance, no NUL character and 32-bit integers, so the database never refuses a row that passed. A bad row is reported and the others are imported; a file that is over 512 KB or 1000 rows, not UTF-8 or has the wrong header is refused whole** **[O]** `content/location_import.py`.
 
-*Reference only: write the professor's sentences above, then delete this table before submitting.*
-
-| Data | Pattern enforced | Where (file) | Test |
-|---|---|---|---|
-| Sign photo upload | First bytes JPEG/PNG, ≤ 5 MB, ≤ 25 MP from the header; 413 before reading on Content-Length | `verification/images.py`, `services/uploads.py`, `api/body_limit.py` | `test_photo_images.py::test_a_file_that_is_not_a_jpeg_or_png_is_rejected`, `::test_a_small_file_declaring_a_huge_image_is_rejected`; `test_request_body_limit.py::test_a_declared_length_over_the_limit_is_refused_before_any_is_read` |
-| Sign-up body | Email regex, ≤ 254, lowercase; username 3–30; password 8 chars to 70 bytes, digit, capital | `accounts/register.py`, `accounts/password.py` (`api/v1/schemas.py` only holds `StatusResponse`) | `test_register.py::test_422`, `::test_password_too_short`, `::test_password_no_capital` |
-| Bulk location / audio import | `LocationFields` per row; ≤ 512 KB, ≤ 1000 rows; audio MP3/M4A by first bytes, ≤ 60 s, ≤ 100 files a zip | `content/schemas.py`, `content/location_import.py`, `content/audio_files.py` | `test_location_import.py::test_invalid_row_is_reported_and_the_others_imported`, `::test_file_over_the_row_limit_is_refused_whole`; `test_content_schema.py::test_a_room_number_not_in_the_sign_format_is_rejected` |
-
 <sub>**PRs cited:** [#341](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/341) feat: check uploaded photos and re-encode them without EXIF (A10 part 3) · [#296](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/296) feat: limit the size of request bodies · [#167](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/167) feat: (A1) Sign-Up basic implementation · [#223](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/223) feat: add location and clue-text services (A20 part 4) · [#291](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/291) feat: add the feedback audio zip import and harden zip reading (A20 part 8b) · [#301](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/301) feat: add the content routes for the bulk imports (A20 part 11)</sub>
 
 **Limitation:** the sign-up fields are plain `str` checked in the service, so their rules are not in the OpenAPI schema, and the email regex still accepts some invalid addresses such as `a..b@x.com`; only the verification email proves an address works **[O]** `accounts/register.py`.
@@ -110,8 +102,6 @@ This data **sign photos that students upload** may be vulnerable to **malicious 
 
 This data **clue and feedback recordings that content managers upload** may be vulnerable to **metadata that gives an answer away (in normal use, an ID3 title such as "SCI333") or bytes hidden after the audio (the edge case)** **[O]** `content/audio_files.py`. Therefore, it uses a security-based sanitization by **decoding the first audio stream with PyAV and encoding it again into a new file, so only the sound is kept: no tags, chapters, cover art or appended bytes** **[O]** `tests/backend/test_audio_files.py`. We considered alternative security solutions such as **removing known tags with a tag library such as mutagen, rejected because it only removes the tag types it knows and leaves appended bytes in place** **[I]** from `tests/backend/test_audio_files.py`.
 
-*Reference only (delete before submitting):* Candidates: sign photos (`verification/images.py` re-encodes uploads), media URLs (`services/storage.py` HMAC-signed links), login/sign-up (`api/rate_limit.py`). Media links are covered in B8.
-
 <sub>**PRs cited:** [#341](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/341) feat: check uploaded photos and re-encode them without EXIF (A10 part 3) · [#342](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/342) fix: accept damaged EXIF, 16-bit and transparent photos (A10 part 3b) · [#219](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/219) feat: check uploaded audio and re-encode it without metadata (A20 part 3) · [#355](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/355) chore: bump Pillow to 13.0.0 for security fixes</sub>
 
 **Limitation:** Pillow and PyAV (FFmpeg) still parse untrusted bytes inside the API process, so a new decoder bug would run there; we only keep them pinned and up to date (Pillow 13.0.0, #355), with no sandbox or separate worker **[O]** `src/backend/requirements.txt`.
@@ -121,8 +111,6 @@ This data **clue and feedback recordings that content managers upload** may be v
 > 👤 **Owner:** Kaedyn
 
 This data **a deleted student's personal data: email and username (D1), last GPS positions (D5), and sign photos with their OCR text (D6, D8)** may be vulnerable to **re-identification, because the student's games, points and enrolments are kept for class statistics and teachers can still see them** **[I]** from `tests/backend/test_admin_user_delete_api.py`. Therefore, it uses a privacy-based sanitization by **anonymising the account in one transaction: the email becomes `deleted-<id>@deleted.invalid` and the username `deleted-user-…`, the password hash is cleared, refresh tokens are revoked, email tokens and queued mail are deleted, GPS positions are cleared and photos are deleted** **[O]** `accounts/anonymise.py`; **the daily `purge-media` job also deletes every photo after 90 days and clears stored responses 24 h after their location finished** **[O]** #563. We considered alternative privacy solutions such as **hard-deleting the user row, rejected because it would remove the student's results and change class totals, leaderboards and past exports** **[I]** from #460, **and only deactivating the account, rejected because the email, username, positions and photos would still identify the student** **[I]** from `accounts/staff.py`.
-
-*Reference only (delete before submitting):* Candidates: deleted accounts (`accounts/anonymise.py`), photos after 90 days and stored responses after 24 h (`verification/purge.py`, `purge-media` job), personal export (`accounts/export.py`).
 
 <sub>**PRs cited:** [#460](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/460) feat: Account anonymization (A21 p3) · [#461](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/461) feat: Anonymization follow-up (A21 p4) · [#563](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/563) feat: purge-media deletes old sign photos and clears old responses (#94)</sub>
 
@@ -134,16 +122,6 @@ This data **a deleted student's personal data: email and username (D1), last GPS
 
 This data **passwords and refresh tokens in D1** stores sensitive information and uses the encryption method **one-way hashing, not reversible encryption: bcrypt with a random salt and cost 12 for passwords** **[O]** `accounts/password.py`, **and a SHA-256 hash of 32 random bytes for refresh tokens, so the raw token is never saved** **[O]** #254. We considered alternative encryption methods such as **reversible encryption (e.g. AES with a server key), rejected because the server only compares these secrets and never needs them back, so one leaked key would expose every password** **[I]** from `accounts/password.py`, **and plain SHA-256 for passwords, rejected because it is fast to brute-force; a fast hash is safe for refresh tokens only because they are 256 random bits** **[I]** from `accounts/tokens.py`.
 
-*Reference only: write the professor's sentences above, then delete this table before submitting.*
-
-| Data | Protection on `main` | File |
-|---|---|---|
-| Passwords | bcrypt salted hash (one-way, **not** encryption) | `accounts/password.py` |
-| Refresh tokens | SHA-256 hash stored, raw token never saved | `accounts/tokens.py` |
-| Access tokens | JWT signed with HS256 (tamper-proof, **not** encrypted) | `accounts/tokens.py` |
-| Media links | HMAC-SHA256 signature + expiry | `services/storage.py` |
-| Email in transit | STARTTLS required outside dev when SMTP login is set | `config.py` |
-
 <sub>**PRs cited:** [#254](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/254) feat: Sign-in (A2 part 1)</sub>
 
 **Limitation:** nothing is encrypted at rest: no encryption library or `pgcrypto` is used, so PostgreSQL and the media volume store data unencrypted **[O]** `src/backend/pyproject.toml`; and the API serves plain HTTP on port 8000, so HTTPS needs a TLS reverse proxy at deployment **[O]** `docker-compose.yml`.
@@ -153,8 +131,6 @@ This data **passwords and refresh tokens in D1** stores sensitive information an
 > 👤 **Owner:** Kaedyn
 
 The data **class analytics and student progress (the D5 games and D7 points of a class's students)** has access controls that restrict **read (analytics, progress, clue plays and the participation CSV)** privileges to the user group **staff of that class only: its owner and TAs, checked per class by `require_class_role`** **[O]** #180; **changes to the class itself (name, leaderboard setting, archive, removing or restoring students) are owner-only** **[O]** `api/v1/classes.py`. We considered alternative privileges such as **a global teacher or TA role that reads every class, rejected under least privilege: a TA can be a student account and must see only the class they assist** **[I]** from `tests/backend/test_role_access.py`.
-
-*Reference only (delete before submitting):* Roles: `UserRole`, `ClassStaffRole` in `models/enums.py`. Evidence: `tests/backend/test_authorization_table.py` (every route vs the spec's Authorization table), `tests/backend/test_role_access.py`.
 
 <sub>**PRs cited:** [#180](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/180) feat: (A4) Role-based access dependencies (part 1)</sub>
 
@@ -251,16 +227,6 @@ We considered alternative solutions such as **sending in the request, rejected b
 To mitigate **background jobs competing with live requests** (in normal use, the nightly `purge-media` clears a day's old photos; in the edge case, `expire-sessions` reaches a game just as its student sends a ping), we implemented **small batches with `SKIP LOCKED`: `expire-sessions` and `purge-media` commit every 500 rows and skip any row a request holds, so a job never waits for a student, a student waits for at most one batch, and a skipped row is handled on the next run** **[O]** `tests/backend/test_expire_sessions.py`.
 We considered alternative solutions such as **one transaction per job run, rejected because a run could hold thousands of row locks and block every student it touches until it ends** **[I]** from `src/backend/app/cli.py`.
 
-*Reference only: write the professor's sentences above, then delete this table before submitting.*
-
-| Work | Sync / async | How (fact [O]) | File |
-|---|---|---|---|
-| API requests | Sync | FastAPI routes (plain `def`, thread pool); one Uvicorn worker | `api/v1/`, `src/backend/Dockerfile` |
-| Photo OCR | Sync for the client, bounded | queue: max 2 reads at once, 503 `OCR_BUSY` when 10 wait | `verification/ocr_queue.py` |
-| Emails | Async | outbox table, `send-emails` job every minute | `services/email.py`, `src/backend/crontab` |
-| Idle sessions | Async, plus sync on the next action | `expire-sessions` every 5 min; any game action expires its idle game first (B5 (1)) | `src/backend/crontab`, `game/control.py` |
-| Old photos | Async | `purge-media` daily | `verification/purge.py` |
-
 <sub>**PRs cited:** [#492](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/492) feat: two-phase photo route with Idempotency-Key replays (A10 p7d) · [#496](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/496) feat: read sign photos through the OCR queue and give up past the timeout (A10) · [#183](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/183) feat(email): add the send-emails job core (A3 part 3) · [#184](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/184) feat(email): deliver the outbox over SMTP every minute (A3 part 4) · [#259](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/259) feat: add the expire-sessions job (A8 part 4) · [#401](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/401) fix: cap the expire-sessions batches and log each one · [#563](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/563) feat: purge-media deletes old sign photos and clears old responses (#94)</sub>
 
 **Limitation:** the OCR queue lives in the memory of one API process (`--workers 1`), so it would not hold with several workers or servers, and a student may wait up to the 120 s photo timeout with no progress shown **[O]** `verification/ocr_queue.py`.
@@ -323,15 +289,15 @@ To mitigate **an OCR read that never ends** (EasyOCR gets stuck on one photo), w
 We considered alternative solutions such as killing the reading thread, rejected because Python cannot stop a thread from outside **[I]**. With the worker plan above, a worker can time out a stuck job and restart itself, so a hung read no longer needs an API restart **[A]**.
 
 **5. Database schema version.** The system adopts a **stateless** approach to the containers, with the version in PostgreSQL's `alembic_version` table, because teammates pull branches that add tables.
-- This method is done by the api container running `alembic upgrade head` before it starts, and the scheduler starting only once the api is healthy **[O]** `docker-compose.yml`.
+- This method is done by the `api` container running `alembic upgrade head` before it starts, and the scheduler starting only once the `api` container is healthy **[O]** `docker-compose.yml`.
 - Benefits for using this approach include `docker compose up` always giving the latest schema, and no manual migration step for anyone.
 - Possible risks include models and migrations drifting apart, and two containers migrating at once.
 
 To mitigate **models and migrations drifting apart**, we implemented **`alembic check` in CI**, plus a step that runs every migration down and up again **[O]** `.github/workflows/ci.yml`.
 We considered alternative solutions such as `Base.metadata.create_all()`, rejected because it can't change a table that already holds data **[I]**.
 
-To mitigate **two containers migrating at once**, we implemented **migrations in the api container only**: the scheduler runs the same image but waits for the api to be healthy and never migrates **[O]** `docker-compose.yml`.
-We considered alternative solutions such as a separate one-off migrate container, rejected because with one api container it adds a step without removing a risk **[I]**.
+To mitigate **two containers migrating at once**, we implemented **migrations in the `api` container only**: the `scheduler` container runs the same image but waits for the `api` container to be healthy and never migrates **[O]** `docker-compose.yml`.
+We considered alternative solutions such as a separate one-off migrate container, rejected because with one `api` container it adds a step without removing a risk **[I]**.
 
 **6. Who is logged in (D1).** The system adopts a **stateless** approach to sign-in because a request can reach the API after a restart or redeploy, so the server must not keep sign-in sessions in memory **[I]** from `accounts/interface.py`.
 - This method is done by login issuing a signed 60-minute JWT access token and a 14-day refresh token stored hashed in D1, and every request sending the access token, which `get_current_user` checks by reloading the user from D1 **[O]** `accounts/interface.py`.
@@ -354,7 +320,7 @@ We considered alternative solutions such as locking the token rows instead, reje
 
 The Level 0 DFD consists of the following major components: process 0 Run Hunt Game System; external entities Student, Teacher / TA, Admin, Content Manager, Email Provider.
 
-[O] `docs/architecture/dfd_level0_context.svg` (flows 1–15)
+**[O]** `docs/architecture/dfd_level0_context.svg` (flows 1–15)
 
 - **Student (1–6)** sends account details, a class code, game actions, GPS positions and sign photos. The system returns account details, invitations, clues, feedback, photo results and progress.
 - **Teacher / TA (7–10)** sends class, invitation, roster and export requests according to role. The system returns class reports, student lists, leaderboards, participation exports and read-only coverage information.
