@@ -25,7 +25,7 @@
 | D7 Points & Engagement | `points_ledger`, `user_stats`, `user_language_stats`, `achievements`, `user_achievements`, `daily_challenges` | 4.0 Class & Engagement |
 | D8 Media Storage | files on the media volume: clue audio, feedback audio, sign photos | 3.0 Photo Verification / 5.0 Content Management |
 
-Enums for states and categories: `models/enums.py`. Migrations: `src/backend/alembic/versions/`.
+States and categories (game and location states, skip reasons, roles, email kinds) are text columns limited by CHECK constraints built from the enums in `src/backend/app/models/enums.py` (`in_check` in `src/backend/app/models/columns.py`), and every schema change is an Alembic migration in `src/backend/alembic/versions/`.
 
 ## D1. Data model
 
