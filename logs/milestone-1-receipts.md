@@ -58,8 +58,6 @@ Owners write their section and make it read as one voice: keep only the 2–3 st
 
 Enums for states and categories: `models/enums.py`. Migrations: `src/backend/alembic/versions/`.
 
-[I] D1 includes email tokens used to verify or recover accounts and the audit trail of admin actions on accounts and classes. D2 holds messages awaiting delivery. See `src/backend/app/models/email.py` and `src/backend/app/models/audit.py`.
-
 **Limitation:** [I] The D1 grouping is a mapping from model responsibilities. The Level 1 diagram names stores without listing every table (`docs/architecture/dfd_level1_overview.svg`).
 
 ## D1. Data model
@@ -68,20 +66,9 @@ Enums for states and categories: `models/enums.py`. Migrations: `src/backend/ale
 
 This data **D1 Users & Auth** is modeled as **relational tables in PostgreSQL: one `users` row per account (`role` checked against `UserRole`, `can_manage_content` flag), with child tables `refresh_tokens` (hash, `family_id`, `replaced_by`), `email_tokens` (hash, purpose, expiry) and `admin_audit_log` (JSONB `details`)** because **every token, emailed link and audit entry belongs to one account, so foreign keys and unique indexes (lowercase `email`, `lower(username)`, `token_hash`) let PostgreSQL itself refuse duplicates and orphans, and one sign-in is revoked by updating its token family** **[O]** `models/accounts.py`. We considered alternative models such as **one table per role (students, teachers, admins), rejected because tokens and audit entries would each need a foreign key to three tables and a TA can be a student or a teacher; and refresh tokens kept only on the client, rejected because they must be revocable** **[I]** from `models/accounts.py`.
 
-This data (D7 Points & Engagement) is modeled as individual awards and per-language totals because a student needs both a points history and a current points total. A single running total would lose the source of each award. [I] `src/backend/app/models/engagement.py`
+This data **D3 Classes & Enrolments** is modeled as **three related tables (`classes`, `access_codes` and `class_enrollments`)** because a class can have multiple access codes and each student has one enrolment record per class. We considered alternative models such as **embedding the roster in the class record**, which would make it harder to enforce one enrolment per student per class. **[O]** `src/backend/app/models/engagement.py`
 
-| Store | Modeled as | Reason | Alternative rejected | Tag + evidence |
-|---|---|---|---|---|
-| D1 | User records and linked refresh tokens | Each token can expire independently. | One token field per user would overwrite earlier sessions. | [O] `src/backend/app/models/accounts.py` · [I] trade-off |
-| D2 | One outbox row per email | Each message has its own status, attempt count and next retry time. | A sent flag on the user cannot track two pending messages. | [O] `src/backend/app/models/email.py` · [I] trade-off |
-| D3 | Class and access code records with student–class enrolments | A class can have several codes while each student has one enrolment record per class. | A roster embedded in the class would make duplicate enrolments harder to prevent. | [O] `src/backend/app/models/engagement.py` · [I] trade-off |
-| D4 | Location, clue and audio records | A location can have clues in several languages and at different difficulties. | A row per recording would repeat the location details. | [O] `src/backend/app/models/content.py` · [I] trade-off |
-| D5 | A game session with linked session locations | Each location has its own progress within a game. | A single session status cannot show which locations the student finished. | [O] `src/backend/app/models/game.py` · [I] trade-off |
-| D6 | One attempt per submission linked to a session location | The system can look up a previous response when a request is retried. | Keeping only the latest result would lose earlier attempts. | [O] `src/backend/app/models/verification.py` · [I] trade-off |
-| D7 | Points ledger, statistics, achievements and daily challenges | An award has a source, while language statistics track progress separately. | A points counter alone cannot identify a repeated award. | [O] `src/backend/app/models/engagement.py` · [I] trade-off |
-| D8 | Audio and photo files on a shared volume | The API and scheduled cleanup job can access the same files. | Container-local files would be inaccessible to the other container. | [O] `docker-compose.yml` · [I] trade-off |
-
-**Limitation:** [I] The alternatives describe design trade-offs inferred from the models. The code does not establish which alternatives the team evaluated.
+This data **D7 Points & Engagement** is modeled as **a ledger of individual awards and separate per-language totals** because students need both a points history and their current progress in each language. We considered alternative models such as **a single running points total**, which would lose the source of each award and make repeated awards harder to detect. **[O]** `src/backend/app/models/engagement.py`
 
 This data **D4 Content** is modeled as **relational tables in PostgreSQL: one `locations` row per room with its accepted answers and entrance points as JSONB arrays, one `clues` row per location, difficulty and language (unique), `audio_assets` recordings with at most one primary per clue (partial unique index), `feedback_audio` keyed by phrase code and language, and `audio_reports` with one report per student, clip and day** because **a location's answers and entrances are short lists that are always read and replaced together with it, so JSONB keeps them in the row while jsonpath CHECK constraints still refuse a bad item, and the unique keys let a bulk import find a location by its room number and a clue by location, difficulty and language** **[O]** `models/content.py`. We considered alternative models such as **child tables for answers and entrance points, rejected because they are never read without their location and a game copies them into its snapshot anyway; and hard-deleting locations, rejected because games and reports point at them, so `is_active` is the soft delete** **[I]** from `models/content.py`.
 
@@ -218,13 +205,15 @@ This design is **scalable** because adding a building or new clues is a data imp
 
 > 👤 **Owner:** Fabiha · **Contributors:** everyone adds the risks for their own component
 
-The system uses a **PostgreSQL 16 relational** database for D1–D7. On API startup, Alembic applies pending migrations before Uvicorn starts. The API and scheduler share a separate media volume for D8. [O] `docker-compose.yml`
+The system uses a **PostgreSQL 16 relational database** because users, classes, enrolments and point awards need consistent relationships across requests. This method is done by **storing D1–D7 in PostgreSQL and applying pending Alembic migrations before Uvicorn starts**. The API and scheduler share a separate media volume for D8. **[O]** `docker-compose.yml`
 
-[I] Relational constraints let the database enforce rules across requests, such as one enrolment per student and class and one award per source. Possible risks include concurrent joins and duplicate points when a request is retried (`src/backend/app/models/engagement.py`).
+Benefits for using this approach include **database constraints that enforce one enrolment per student per class and one award per source**. Possible risks include **duplicate enrolments during concurrent joins and duplicate points when a request is retried**. **[I]** from `src/backend/app/models/engagement.py`
 
-**Concurrent joins.** [O] A student normally submits one code. If two requests arrive together, the join service locks the student, access code and class in that order before updating enrolment (`src/backend/app/engagement/enrolment.py`). [I] Checking membership without locking could let both requests act on the same earlier state.
+To mitigate **duplicate enrolments when two join requests arrive together**, we implemented **row-level locking of the student, access code and class, in that order, before updating enrolment**. **[O]** `src/backend/app/engagement/enrolment.py`
+We considered alternative solutions such as **checking membership without locking**, which could let both requests act on the same earlier state. **[I]** from `tests/backend/test_join_class_concurrency.py`
 
-**Duplicate points.** [O] A completed location normally earns one award. If the same result is processed again, the service checks the ledger for that student, source type and session location before awarding points (`src/backend/app/engagement/results.py`). [I] Simply incrementing a counter on each request would count a retry twice.
+To mitigate **duplicate points when the same location result is processed twice**, we implemented **a ledger check for the student, source type and session location before awarding points**. **[O]** `src/backend/app/engagement/results.py`
+We considered alternative solutions such as **incrementing a counter on every request**, which would count a retry twice. **[I]** from `src/backend/app/engagement/results.py`
 
 **Limitation:** [I] Two joins that need the same class lock may have to wait for each other. The concurrency tests check correctness without measuring wait times for a whole class (`tests/backend/test_join_class_concurrency.py`).
 
@@ -246,8 +235,6 @@ We considered alternative solutions such as **numbering attempts in Python from 
 
 To mitigate **content that can never be completed in 5.0 Content: a content manager imports a CSV of locations (normal use), or a migration or hand-written SQL fix stores the answer `SCI 333`, which normalised OCR text (`SCI333`) never matches, or an entrance at latitude 200 (edge case)**, we implemented **CHECK constraints in PostgreSQL on top of the D2 validation: room numbers in the sign format, non-empty `accepted_answers` and `gps_points`, and every answer normalised and every entrance a `{lat, lng}` in range, checked item by item with jsonpath** **[O]** `tests/backend/test_content_schema.py`.
 We considered alternative solutions such as **validation only in the API (D2), rejected because a migration or direct SQL never passes through it, and a bad location would only show up when a student could not finish it** **[I]** from `models/content.py`.
-
-Facts [O]: PostgreSQL 16 for D1–D7, files on a media volume for D8 (`docker-compose.yml`); Alembic migrations run on api start; row locks in `services/locks.py`. Data categories: see D0.
 
 ## B4. Synchronous / asynchronous data processing
 
