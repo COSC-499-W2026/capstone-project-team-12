@@ -258,7 +258,7 @@ To mitigate **an access token that can't be revoked** (a student logs out on a s
 We considered alternative solutions such as a denylist of logged-out tokens checked on every request, rejected because the reread already blocks disabled and deleted accounts, and what is left is a token the client discards that expires within the hour **[I]** from `accounts/logout.py`.
 
 To mitigate **a sign-in racing a change to the same account** (a refresh runs while the student logs out, or a login runs while an admin deletes the account), we implemented **a row lock on the user taken before any check** (`lock_user`, `SELECT … FOR NO KEY UPDATE`): deleting or deactivating locks the user first, so a login or refresh in progress commits first and its token is revoked too **[O]** `accounts/anonymise.py`.
-We considered alternative solutions such as locking the token rows instead, rejected because a token being created at the same time would be missed, and a refresh locks the user before its token, so the two orders could deadlock **[O]** `accounts/tokens.py`.
+We considered alternative solutions such as locking the token rows instead, rejected because a token being created at the same time would be missed, and a refresh locks the user before its token, so the two orders could deadlock **[I]** from `accounts/tokens.py`.
 
 <sub>**PRs cited:** [#323](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/323) feat: User Logout (A22)</sub>
 
@@ -266,15 +266,15 @@ We considered alternative solutions such as locking the token rows instead, reje
 
 ## B6. Level 0 DFD
 
-The Level 0 DFD consists of the following major components: process 0 Run Hunt Game System; external entities Student, Teacher / TA, Admin, Content Manager, Email Provider.
+The Level 0 DFD consists of the following major components: process 0 Run LingoHunt Game System; external entities Student, Teacher / TA, Admin, Content Manager, Email Provider.
 
 **[O]** `docs/architecture/dfd_level0_context.svg` (flows 1–15)
 
-- **Student (1–6)** sends account details, a class code, game actions, GPS positions and sign photos. The system returns account details, invitations, clues, feedback, photo results and progress.
-- **Teacher / TA (7–10)** sends class, invitation, roster and export requests according to role. The system returns class reports, student lists, leaderboards, participation exports and read-only coverage information.
+- **Student (1–6)** sends account details, a class code, game actions, GPS positions, clue plays, invitation replies, audio problem reports and sign photos. The system returns account details, invitations, clues, feedback, photo results and progress.
+- **Teacher / TA (7–10)** sends class, invitation, roster and export requests according to role. The system returns class reports, student lists, leaderboards, participation exports, and a read-only coverage report and audio report list.
 - **Admin (11–12)** submits staff management, account support and privacy requests and receives account lists, action results and user data exports.
 - **Email Provider (13)** receives verification, password-reset, set-password and TA invitation emails from the system for delivery.
-- **Content Manager (14–15)** submits locations, clues, recordings and bulk imports and receives import previews and coverage reports.
+- **Content Manager (14–15)** submits locations, clues, recordings, bulk imports and audio report clips to resolve, and receives import previews, coverage reports and audio reports with notes.
 
 ![Level 0 DFD](../docs/architecture/dfd_level0_context.svg)
 
