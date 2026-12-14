@@ -2,48 +2,17 @@
 
 > **Frontend:** Our current frontend is a demo only and is **not merged** into `main`. There are no Frontend receipts for this milestone. All receipts below are Data Modeling and Integrity plus Backend. All receipts are checked against `main` at [#614](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/614). The demo branch (`demo/m1-deliverable`) is that `main` plus the demo page and a demo data loader (seed data and two commands that run only when `LOAD_DEMO_DATA` is true); the backend API code is the same as on `main`.
 
-## Who writes what
+**How to read the tags.** Each claim ends with a tag and one piece of evidence (a file, PR or run):
 
-Owners write their section and make it read as one voice: keep only the 2–3 strongest risks. Contributors fill only their own rows. **Mia does the final review of the whole document after everything is in.**
-
-| Section | Owner | Contributors |
-|---|---|---|
-| D0 + D1 Data model | Fabiha | everyone (own store) |
-| D2 Input validation, D3 Security sanitization | Eddy | — |
-| D4 Privacy, D5 Encryption, D6 Access control | Kaedyn | — |
-| B1 Pattern, B7 Level 1 DFD, B8 API, B10 Coverage | Mia | — |
-| B2 Architecture diagram | Mia | — |
-| B3 Database | Fabiha | everyone (own component) |
-| B4 Sync/async | Eddy | — |
-| B5 State | Kaedyn | Mia (game state) |
-| B6 Level 0 DFD | Fabiha | — |
-| B9 Traceability | Eddy | everyone (own requirements) |
-
-## How to write each receipt (read once)
-
-- Replace every **[TODO]** (search "TODO"). Keep the professor's wording. 1–2 sentences per TODO.
-- Tag every claim, then cite **one** file, PR or run:
-
-  | Tag | Meaning | Example |
-  |---|---|---|
-  | **[O]** observed | seen in code, a test or a run | `[O] src/backend/app/game/photo.py` |
-  | **[I]** inferred | concluded from evidence, not measured | `[I] from tests/backend/test_ocr_queue.py` |
-  | **[A]** assumed | not verified yet | `[A] UBCO server has 1 CPU` |
-  | **[G]** generated | AI-drafted, not yet checked by us | change to O/I/A once checked |
-
-- Every risk names **2 scenarios** (normal use + one edge case, e.g. a whole class plays at once, a request fails halfway).
-- Name the SE principle only when it is exact (coupling, cohesion, single responsibility, least privilege, defence in depth, idempotency).
-- At the end of each section, list the PRs you cited with their full titles in one small line: `<sub>**PRs cited:** [#123](link) full title · …</sub>`.
-- Only the professor's sentences go in. No extra tables or **Limitation:** lines. Cite file paths, not screenshots. The only screenshot is coverage (B10).
-- Pre-filled names below are copied from `main` (README, `app/models/`, `.github/workflows/ci.yml`), so they are **[O]**.
-
----
+| Tag | Meaning |
+|---|---|
+| **[O]** observed | Seen in the code, a test or a run |
+| **[I]** inferred | Concluded from that evidence, not measured |
+| **[A]** assumed | Not verified yet |
 
 # Data Modeling and Integrity
 
 ## D0. Our data models (grouped by DFD data store)
-
-> 👤 **Owner:** Fabiha · **Contributors:** everyone checks the rows for their own store
 
 | Store | Tables / files (`src/backend/app/models/`) | Owner component |
 |---|---|---|
@@ -59,8 +28,6 @@ Owners write their section and make it read as one voice: keep only the 2–3 st
 Enums for states and categories: `models/enums.py`. Migrations: `src/backend/alembic/versions/`.
 
 ## D1. Data model
-
-> 👤 **Owner:** Fabiha · **Contributors:** everyone writes the sentence for their own store
 
 This data **D1 Users & Auth** is modeled as **relational tables** (one `users` row per account, with child tables `refresh_tokens`, `email_tokens` and `admin_audit_log`) because every token, emailed link and audit entry belongs to one account, so foreign keys and unique indexes (lowercase email, username in any case, token hash) let PostgreSQL itself refuse duplicates and orphans, and revoking one sign-in is a single update to its token family **[O]** `models/accounts.py`. We considered alternative models such as **one table per role**, rejected because every token and audit entry would need a foreign key to three tables and a TA can be a student or a teacher, and **refresh tokens kept only on the client**, rejected because they could not be revoked **[I]** from `models/accounts.py`.
 
@@ -82,8 +49,6 @@ This data **D8 Media Storage** is modeled as **files on a Docker named volume (`
 
 ## D2. Input validation
 
-> 👤 **Owner:** Eddy
-
 This data **sign photos that students upload** uses the input validation to ensure it adheres to **a JPEG or PNG recognised by its first bytes (never its name or Content-Type) of at most 5 MB, refused with 413 before the route reads it when its Content-Length is over the limit, and of at most 25 megapixels, read from the header before decoding, else 415** **[O]** `verification/images.py`.
 
 This data **the sign-up body (email, username and password)** uses the input validation to ensure it adheres to **an email matching `^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}` of at most 254 characters, stored trimmed and lowercase; a username of 3 to 30 characters with no space at either end; and a password of 8 characters to 70 bytes with a digit and a capital letter, else 422 `VALIDATION_ERROR`** **[O]** `accounts/register.py`.
@@ -96,8 +61,6 @@ This data **locations imported from a CSV** uses the input validation to ensure 
 
 ## D3. Security-based sanitization
 
-> 👤 **Owner:** Eddy
-
 This data **sign photos that students upload** may be vulnerable to **malicious files: a file that only claims to be an image; a small file that declares a huge image to use up the server's memory (a decompression bomb, the edge case); and, in normal use, a phone photo whose EXIF holds the student's GPS position and device, which we would store and serve** **[O]** `verification/images.py`. Therefore, it uses a security-based sanitization by **checking the first bytes, letting Pillow open only its JPEG and PNG readers, refusing more than 25 megapixels from the header before decoding, and re-encoding only the pixels into a new JPEG of at most 1600 px with no EXIF, colour profile or comment, stored under a random UUID key. Each layer stops a bad file on its own (defence in depth)** **[O]** `tests/backend/test_photo_images.py`. We considered alternative security solutions such as **trusting the extension or Content-Type, rejected because the client controls both, and keeping the original file once it passed the checks, rejected because any hidden payload and the EXIF would stay** **[I]** from `verification/images.py`; **and a virus scanner such as ClamAV, rejected because it adds a container and memory and still leaves the EXIF** **[A]**.
 
 This data **clue and feedback recordings that content managers upload** may be vulnerable to **metadata that gives an answer away (in normal use, an ID3 title such as "SCI333") or bytes hidden after the audio (the edge case)** **[O]** `content/audio_files.py`. Therefore, it uses a security-based sanitization by **decoding the first audio stream with PyAV and encoding it again into a new file, so only the sound is kept: no tags, chapters, cover art or appended bytes** **[O]** `tests/backend/test_audio_files.py`. We considered alternative security solutions such as **removing known tags with a tag library such as mutagen, rejected because it only removes the tag types it knows and leaves appended bytes in place** **[I]** from `tests/backend/test_audio_files.py`.
@@ -108,8 +71,6 @@ This data **clue and feedback recordings that content managers upload** may be v
 
 ## D4. Privacy-based sanitization
 
-> 👤 **Owner:** Kaedyn
-
 This data **a deleted student's personal data: email and username (D1), last GPS positions (D5), and sign photos with their OCR text (D6, D8)** may be vulnerable to **re-identification, because the student's games, points and enrolments are kept for class statistics and teachers can still see them** **[I]** from `tests/backend/test_admin_user_delete_api.py`. Therefore, it uses a privacy-based sanitization by **anonymising the account in one transaction: the email becomes `deleted-<id>@deleted.invalid` and the username `deleted-user-…`, the password hash is cleared, refresh tokens are revoked, email tokens and queued mail are deleted, GPS positions are cleared and photos are deleted** **[O]** `accounts/anonymise.py`; **the daily `purge-media` job also deletes every photo after 90 days and clears stored responses 24 h after their location finished** **[O]** #563. We considered alternative privacy solutions such as **hard-deleting the user row, rejected because it would remove the student's results and change class totals, leaderboards and past exports** **[I]** from #460, **and only deactivating the account, rejected because the email, username, positions and photos would still identify the student** **[I]** from `accounts/staff.py`.
 
 <sub>**PRs cited:** [#460](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/460) feat: Account anonymization (A21 p3) · [#461](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/461) feat: Anonymization follow-up (A21 p4) · [#563](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/563) feat: purge-media deletes old sign photos and clears old responses (#94)</sub>
@@ -118,8 +79,6 @@ This data **a deleted student's personal data: email and username (D1), last GPS
 
 ## D5. Encryption
 
-> 👤 **Owner:** Kaedyn
-
 This data **passwords and refresh tokens in D1** stores sensitive information and uses the encryption method **one-way hashing, not reversible encryption: bcrypt with a random salt and cost 12 for passwords** **[O]** `accounts/password.py`, **and a SHA-256 hash of 32 random bytes for refresh tokens, so the raw token is never saved** **[O]** #254. We considered alternative encryption methods such as **reversible encryption (e.g. AES with a server key), rejected because the server only compares these secrets and never needs them back, so one leaked key would expose every password** **[I]** from `accounts/password.py`, **and plain SHA-256 for passwords, rejected because it is fast to brute-force; a fast hash is safe for refresh tokens only because they are 256 random bits** **[I]** from `accounts/tokens.py`.
 
 <sub>**PRs cited:** [#254](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/254) feat: Sign-in (A2 part 1)</sub>
@@ -127,8 +86,6 @@ This data **passwords and refresh tokens in D1** stores sensitive information an
 **Limitation:** nothing is encrypted at rest: no encryption library or `pgcrypto` is used, so PostgreSQL and the media volume store data unencrypted **[O]** `src/backend/pyproject.toml`; and the API serves plain HTTP on port 8000, so HTTPS needs a TLS reverse proxy at deployment **[O]** `docker-compose.yml`.
 
 ## D6. Access control
-
-> 👤 **Owner:** Kaedyn
 
 The data **class analytics and student progress (the D5 games and D7 points of a class's students)** has access controls that restrict **read (analytics, progress, clue plays and the participation CSV)** privileges to the user group **staff of that class only: its owner and TAs, checked per class by `require_class_role`** **[O]** #180; **changes to the class itself (name, leaderboard setting, archive, removing or restoring students) are owner-only** **[O]** `api/v1/classes.py`. We considered alternative privileges such as **a global teacher or TA role that reads every class, rejected under least privilege: a TA can be a student account and must see only the class they assist** **[I]** from `tests/backend/test_role_access.py`.
 
@@ -142,8 +99,6 @@ The data **class analytics and student progress (the D5 games and D7 points of a
 
 ## B1. Architectural pattern
 
-> 👤 **Owner:** Mia
-
 The system uses a **modular monolith**. We deploy one FastAPI app, but the code is split into five modules that match our Level 1 DFD: `accounts`, `game`, `verification`, `engagement` and `content` **[O]** `utils/dep_graph.py`. A second container runs the same image on a schedule for our three timed jobs: sending emails, ending idle games and purging old photos **[O]** `src/backend/crontab`. We chose this because most game actions change several modules at once. When a photo matches, the result in `verification`, the next location in `game` and the points in `engagement` are saved in one database transaction **[O]** `game/photo.py`. Benefits for using this pattern include one Docker image for both the API and the scheduler, and each of us owns a module and can change it without breaking the others' code. Possible risks include modules reaching into each other's code, and a request that saves only half of its changes.
 
 To mitigate **modules reaching into each other** (a new route needs another module's data, or two modules start importing each other), we implemented **a rule that a module only calls another through its `interface.py`**, checked by `dep_graph.py --check` on every PR **[O]** #568. The same script draws the module dependency graph, which CI publishes next to the API reference on our docs site, https://cosc499-team12.netlify.app **[O]** `.github/workflows/pages.yml`. The check does not cover routes yet; when we found routes importing `game` internals, we moved them behind the interface **[O]** [#464](https://github.com/COSC-499-W2026/capstone-project-team-12/issues/464), #596.
@@ -155,8 +110,6 @@ We considered alternative solutions such as letting each module commit its own w
 <sub>**PRs cited:** [#568](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/568) ci: check module cycles and service commits, refactor label, no merges in stacked PRs · [#596](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/596) refactor: games.py and game_responses.py import game only through its interface (#521) · [#375](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/375) ci: deploy the docs site to Netlify instead of GitHub Pages</sub>
 
 ## B2. System architecture diagram
-
-> 👤 **Owner:** Mia
 
 The system architecture diagram consists of the following major components **[O]** `README.md`, `docker-compose.yml`:
 - **Routers (`/api/v1`)**: check the token and the request body, call one module, commit once and return JSON or the standard error.
@@ -180,8 +133,6 @@ This design is **scalable** because adding a building or new clues is a data imp
 <sub>**PRs cited:** [#470](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/470) refactor: end class games from the game interface and keep the class routes thin (#457) · [#495](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/495) feat: add the OCR queue: 2 reads at once, OCR_BUSY when 10 wait (A10) · [#596](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/596) refactor: games.py and game_responses.py import game only through its interface (#521)</sub>
 
 ## B3. Database
-
-> 👤 **Owner:** Fabiha · **Contributors:** everyone adds the risks for their own component
 
 The system uses a **PostgreSQL 16 relational database** because users, classes, enrolments and point awards need consistent relationships across requests. This method is done by **storing D1–D7 in PostgreSQL and applying pending Alembic migrations before Uvicorn starts**. The API and scheduler share a separate media volume for D8. **[O]** `docker-compose.yml`
 
@@ -214,8 +165,6 @@ We considered alternative solutions such as **validation only in the API (D2), r
 
 ## B4. Synchronous / asynchronous data processing
 
-> 👤 **Owner:** Eddy
-
 The system uses **synchronous data processing for every API request, and asynchronous scheduled jobs for work that no one waits for**, because **a student needs the result of each game action, including a photo's match, in the response, while an email, ending an idle game or purging an old photo can happen later** **[I]** from `src/backend/crontab`. This method is done by **(1) every route being a plain `def` (no `async def` in `api/v1/`), which FastAPI runs in its thread pool, returning its result in the response; (2) work that can wait being written as a row in the same transaction, such as an `email_outbox` row at sign-up; (3) supercronic in the `scheduler` container running `send-emails` every minute, `expire-sessions` every 5 minutes and `purge-media` daily, each in batches** **[O]** `src/backend/app/cli.py`. Benefits for using this approach include **one request and one final answer, with no polling or job IDs for the client; no message broker to run, because PostgreSQL holds the queue; and a sign-up that never waits on, or fails with, the email server** **[I]** from `services/email.py`. Possible risks include **slow OCR holding a request (a median of 3.6 s per photo, with the process peaking at 1660 MiB), a slow or failing email server, and background jobs competing with live requests for the same rows** **[O]** `docs/ocr-spike.md`.
 
 To mitigate **slow OCR inside a synchronous request** (in normal use, one student's photo; in the edge case, a whole class uploads at the same sign), we implemented **OCR outside any database transaction: the photo route commits before OCR and again after it, so no row lock is held while it reads; plus a bounded in-process queue that answers 503 `OCR_BUSY` instead of letting threads pile up** **[O]** `api/v1/verification.py`. How the queue is kept is in B5 (4), and its API answer is in B8.
@@ -232,8 +181,6 @@ We considered alternative solutions such as **one transaction per job run, rejec
 **Limitation:** the OCR queue lives in the memory of one API process (`--workers 1`), so it would not hold with several workers or servers, and a student may wait up to the 120 s photo timeout with no progress shown **[O]** `verification/ocr_queue.py`.
 
 ## B5. State management
-
-> 👤 **Owner:** Kaedyn · **Contributors:** Mia fills the game-state row
 
 | State | Kept where | File |
 |---|---|---|
@@ -316,8 +263,6 @@ We considered alternative solutions such as locking the token rows instead, reje
 
 ## B6. Level 0 DFD
 
-> 👤 **Owner:** Fabiha
-
 The Level 0 DFD consists of the following major components: process 0 Run Hunt Game System; external entities Student, Teacher / TA, Admin, Content Manager, Email Provider.
 
 **[O]** `docs/architecture/dfd_level0_context.svg` (flows 1–15)
@@ -331,8 +276,6 @@ The Level 0 DFD consists of the following major components: process 0 Run Hunt G
 ![Level 0 DFD](../docs/architecture/dfd_level0_context.svg)
 
 ## B7. Level 1 DFD
-
-> 👤 **Owner:** Mia
 
 The Level 1 DFD consists of the following major processes: 1.0 Manage accounts, 2.0 Run game sessions, 3.0 Verify sign photos, 4.0 Manage classes & engagement, 5.0 Manage content, plus scheduler jobs 1.5, 2.8, 3.6.
 
@@ -400,8 +343,6 @@ To mitigate **media that cannot send a token** (a clue's audio URL from the game
 <sub>**PRs cited:** [#158](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/158) feat: add shared error codes and handlers for the standard error format · [#162](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/162) feat: add StorageService for signed, expiring media URLs · [#177](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/177) feat: add StorageService.save and the signed media route · [#271](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/271) ci: generate openapi and dependency graph in CI instead of committing them · [#375](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/375) ci: deploy the docs site to Netlify instead of GitHub Pages · [#308](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/308) feat: add POST /games/{id}/navigation/ping (A19 part 4) · [#314](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/314) feat: Rate Limiting (A2) · [#390](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/390) feat: key the global rate limit on the signed-in user, 120 per minute · [#394](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/394) feat: limit registration to 100 per minute per IP · [#488](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/488) feat: record photo attempts and replay Idempotency-Keys (A10 p5a) · [#492](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/492) feat: two-phase photo route with Idempotency-Key replays (A10 p7d) · [#495](https://github.com/COSC-499-W2026/capstone-project-team-12/pull/495) feat: add the OCR queue: 2 reads at once, OCR_BUSY when 10 wait (A10)</sub>
 
 ## B9. Traceability matrix
-
-> 👤 **Owner:** Eddy · **Contributors:** everyone fills the rows for their own requirements; must match the video
 
 The following traceability matrix shows the list of requirements completed in this milestone and their associated tests:
 
